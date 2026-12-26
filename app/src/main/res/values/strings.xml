@@ -45,7 +45,7 @@
   <string name="label_practice">原片</string>
 
   <string name="align_title">对齐</string>
-  <string name="align_subtitle">选择动作对应的区间</string>
+  <string name="align_subtitle">左右滑动轨道 · 拖动刻度定位</string>
   <string name="align_change_media">更换素材</string>
   <string name="align_dock_title">对齐设置</string>
   <string name="align_collapse">收起</string>
@@ -64,12 +64,13 @@
   <string name="align_audio_reset">复位</string>
   <string name="align_audio_loading">正在加载波形</string>
   <string name="align_audio_unavailable">音轨不可用，手动调整区间</string>
-  <string name="align_audio_reference">参考音频</string>
-  <string name="align_audio_practice">原片音频</string>
-  <string name="align_audio_fixed">固定</string>
-  <string name="align_audio_draggable">拖动</string>
   <string name="align_audio_alignment_hint">拖动原片音频，原片视频与音频一起移动</string>
-  <string name="align_track_seek">拖动视频时间轴</string>
+  <string name="align_timeline_zoom">缩放</string>
+  <string name="align_ruler">时间刻度</string>
+  <string name="align_ruler_description">时间刻度，拖动定位预览</string>
+  <string name="align_audio_legend_reference">参考音频 · 固定</string>
+  <string name="align_audio_legend_practice">原片音频 · 拖动</string>
+  <string name="align_track_seek">视频轨道，可左右滑动</string>
   <string name="align_pip_actions">点击交换主画面，拖动移动小窗</string>
   <string name="video_playback_error">视频无法播放，请更换素材</string>
   <string name="align_start">开始对齐</string>

@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hepai.mobile.R
 import com.hepai.mobile.ui.components.HepaiPrimaryButton
+import com.hepai.mobile.ui.lumo.components.card.Card as LumoCard
+import com.hepai.mobile.ui.lumo.components.card.CardDefaults as LumoCardDefaults
 import com.hepai.mobile.ui.theme.HepaiColors
 import com.hepai.mobile.ui.theme.HepaiTheme
 
@@ -326,12 +328,15 @@ private fun RecentProjects(onNewProject: () -> Unit) {
       )
     }
     Spacer(Modifier.height(12.dp))
-    Surface(
+    LumoCard(
       onClick = onNewProject,
-      shape = RoundedCornerShape(20.dp),
-      color = colors.surfaceVariant,
-      border = BorderStroke(1.dp, HepaiColors.Line),
       modifier = Modifier.fillMaxWidth(),
+      colors =
+        LumoCardDefaults.cardColors(
+          containerColor = colors.surfaceVariant,
+          contentColor = colors.onBackground,
+        ),
+      border = BorderStroke(1.dp, HepaiColors.Line),
     ) {
       Row(
         modifier = Modifier.padding(16.dp),

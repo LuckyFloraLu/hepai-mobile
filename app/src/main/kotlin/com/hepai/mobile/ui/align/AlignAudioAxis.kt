@@ -1,9 +1,13 @@
 package com.hepai.mobile.ui.align
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,8 +16,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,6 +58,8 @@ internal fun AudioAxis(
   practiceDurationMs: Long,
   timeline: CommonTimeline,
   playheadMs: State<Long>,
+  timelineZoom: Float,
+  scrollState: ScrollState,
   onOffsetChange: (Double) -> Unit,
   onEditStart: () -> Unit,
   onEditEnd: () -> Unit,
@@ -99,15 +108,36 @@ internal fun AudioAxis(
 
     if (available && referenceWaveform != null && practiceWaveform != null) {
       Spacer(Modifier.height(4.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        LegendDot(color = HepaiColors.Cyan)
+        Spacer(Modifier.width(4.dp))
+        Text(
+          text = stringResource(R.string.align_audio_legend_reference),
+          color = HepaiColors.Cyan.copy(alpha = 0.9f),
+          fontSize = 9.5.sp,
+        )
+        Spacer(Modifier.width(12.dp))
+        LegendDot(color = HepaiColors.Practice)
+        Spacer(Modifier.width(4.dp))
+        Text(
+          text = stringResource(R.string.align_audio_legend_practice),
+          color = HepaiColors.Practice.copy(alpha = 0.9f),
+          fontSize = 9.5.sp,
+        )
+      }
+      Spacer(Modifier.height(4.dp))
       AudioWaveformLane(
-        label = stringResource(R.string.align_audio_reference),
-        hint = stringResource(R.string.align_audio_fixed),
         accent = HepaiColors.Cyan,
         peaks = referenceWaveform.peaks,
         clipOffsetMs = 0L,
         clipDurationMs = referenceDurationMs,
         timeline = timeline,
         playheadMs = playheadMs,
+        timelineZoom = timelineZoom,
+        scrollState = scrollState,
         draggable = false,
         onEditStart = onEditStart,
         onEditEnd = onEditEnd,
@@ -115,14 +145,14 @@ internal fun AudioAxis(
       )
       Spacer(Modifier.height(4.dp))
       AudioWaveformLane(
-        label = stringResource(R.string.align_audio_practice),
-        hint = stringResource(R.string.align_audio_draggable),
         accent = HepaiColors.Practice,
         peaks = practiceWaveform.peaks,
         clipOffsetMs = offsetMs,
         clipDurationMs = practiceDurationMs,
         timeline = timeline,
         playheadMs = playheadMs,
+        timelineZoom = timelineZoom,
+        scrollState = scrollState,
         draggable = true,
         onEditStart = onEditStart,
         onEditEnd = onEditEnd,
@@ -139,15 +169,22 @@ internal fun AudioAxis(
 }
 
 @Composable
+private fun LegendDot(color: Color) {
+  Box(
+    modifier = Modifier.size(5.dp).background(color, CircleShape),
+  )
+}
+
+@Composable
 private fun AudioWaveformLane(
-  label: String,
-  hint: String,
   accent: Color,
   peaks: FloatArray,
   clipOffsetMs: Long,
   clipDurationMs: Long,
   timeline: CommonTimeline,
   playheadMs: State<Long>,
+  timelineZoom: Float,
+  scrollState: ScrollState,
   draggable: Boolean,
   onEditStart: () -> Unit,
   onEditEnd: () -> Unit,
@@ -159,89 +196,76 @@ private fun AudioWaveformLane(
   val widthFraction =
     (clipDurationMs.toFloat() / span).coerceIn(0f, 1f - startFraction).coerceAtLeast(0f)
 
-  Row(
-    modifier = Modifier.fillMaxWidth().height(40.dp),
-    verticalAlignment = Alignment.CenterVertically,
+  BoxWithConstraints(
+    modifier =
+      Modifier.fillMaxWidth()
+        .height(32.dp)
+        .clip(RoundedCornerShape(8.dp))
+        .background(HepaiColors.SlotThumb)
   ) {
-    Column(
-      modifier = Modifier.width(54.dp),
-      verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-    ) {
-      Text(
-        text = label,
-        color = accent,
-        fontSize = 10.sp,
-        lineHeight = 12.sp,
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-      )
-      Text(
-        text = hint,
-        color = HepaiColors.Muted,
-        fontSize = 9.sp,
-        lineHeight = 11.sp,
-        maxLines = 1,
-      )
-    }
-    BoxWithConstraints(
-      modifier =
-        Modifier.weight(1f)
-          .fillMaxHeight()
-          .clip(RoundedCornerShape(8.dp))
-          .background(HepaiColors.SlotThumb),
-    ) {
-      val density = LocalDensity.current
-      val widthPx = with(density) { maxWidth.toPx() }
-      val latestOffset by rememberUpdatedState(clipOffsetMs)
-      val latestSpan by rememberUpdatedState(timeline.spanMs)
-      val latestOnEditStart by rememberUpdatedState(onEditStart)
-      val latestOnEditEnd by rememberUpdatedState(onEditEnd)
-      val latestOnOffsetChange by rememberUpdatedState(onOffsetChange)
-      val gestureModifier =
-        if (draggable) {
-          Modifier.pointerInput(widthPx) {
-            var baseOffset = 0L
-            var baseSpan = 0L
-            var accumulated = 0f
-            detectHorizontalDragGestures(
-              onDragStart = {
-                baseOffset = latestOffset
-                baseSpan = latestSpan
-                accumulated = 0f
-                latestOnEditStart()
-              },
-              onHorizontalDrag = { change, dragAmount ->
-                change.consume()
-                accumulated += dragAmount
-                if (widthPx > 0f) {
-                  latestOnOffsetChange(
-                    baseOffset.toDouble() + accumulated.toDouble() / widthPx * baseSpan
-                  )
-                }
-              },
-              onDragEnd = { latestOnEditEnd() },
-              onDragCancel = { latestOnEditEnd() },
-            )
-          }
-        } else {
-          Modifier
+    val density = LocalDensity.current
+    val viewportWidth = maxWidth
+    val contentWidth = viewportWidth * timelineZoom
+    val contentWidthPx = with(density) { contentWidth.toPx() }
+    val latestOffset by rememberUpdatedState(clipOffsetMs)
+    val latestSpan by rememberUpdatedState(timeline.spanMs)
+    val latestOnEditStart by rememberUpdatedState(onEditStart)
+    val latestOnEditEnd by rememberUpdatedState(onEditEnd)
+    val latestOnOffsetChange by rememberUpdatedState(onOffsetChange)
+
+    Box(modifier = Modifier.fillMaxSize().horizontalScroll(scrollState)) {
+      Box(modifier = Modifier.width(contentWidth).fillMaxHeight()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+          drawWaveform(
+            peaks = peaks,
+            startFraction = startFraction,
+            widthFraction = widthFraction,
+            color = accent,
+          )
+          val playheadFraction =
+            ((playheadMs.value - timeline.startMs).toFloat() / span).coerceIn(0f, 1f)
+          drawLine(
+            color = Color.White.copy(alpha = 0.85f),
+            start = Offset(size.width * playheadFraction, 0f),
+            end = Offset(size.width * playheadFraction, size.height),
+            strokeWidth = 1.5.dp.toPx(),
+          )
         }
 
-      Canvas(Modifier.fillMaxSize().then(gestureModifier)) {
-        drawWaveform(
-          peaks = peaks,
-          startFraction = startFraction,
-          widthFraction = widthFraction,
-          color = accent,
-        )
-        val playheadFraction =
-          ((playheadMs.value - timeline.startMs).toFloat() / span).coerceIn(0f, 1f)
-        drawLine(
-          color = Color.White.copy(alpha = 0.85f),
-          start = Offset(size.width * playheadFraction, 0f),
-          end = Offset(size.width * playheadFraction, size.height),
-          strokeWidth = 1.5.dp.toPx(),
-        )
+        if (draggable) {
+          Box(
+            modifier =
+              Modifier.offset(x = contentWidth * startFraction)
+                .width(contentWidth * widthFraction)
+                .fillMaxHeight()
+                .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                .pointerInput(contentWidthPx) {
+                  var baseOffset = 0L
+                  var baseSpan = 0L
+                  var accumulated = 0f
+                  detectHorizontalDragGestures(
+                    onDragStart = {
+                      baseOffset = latestOffset
+                      baseSpan = latestSpan
+                      accumulated = 0f
+                      latestOnEditStart()
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                      change.consume()
+                      accumulated += dragAmount
+                      if (contentWidthPx > 0f) {
+                        latestOnOffsetChange(
+                          baseOffset.toDouble() +
+                            accumulated.toDouble() / contentWidthPx * baseSpan
+                        )
+                      }
+                    },
+                    onDragEnd = { latestOnEditEnd() },
+                    onDragCancel = { latestOnEditEnd() },
+                  )
+                }
+          )
+        }
       }
     }
   }

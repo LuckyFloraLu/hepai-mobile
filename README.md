@@ -1,6 +1,6 @@
 # hepai-mobile
 
-合拍 Android 移动端。当前已经打通**首页 → 系统选片 → 对齐工作台（视频区间 + 音频辅助轴 + 共同播放头）→ 模型对齐任务（参数 / 进度 / 取消 / 结果）**的完整链路，并使用**MediaPipe 姿态推理 + JNI C++ 数学核心**在设备上执行模型对齐。
+合拍 Android 移动端。当前已经打通**首页 → 系统选片 → 对齐工作台（可缩放的共同时间线 + 音频辅助轴 + 共同播放头）→ 模型对齐任务（参数 / 进度 / 取消 / 结果）**的完整链路，并使用**MediaPipe 姿态推理 + JNI C++ 数学核心**在设备上执行模型对齐。页面正在用 [Lumo UI](docs/lumo-ui.md) 的组件体系改造。
 
 - 产品原型：`../hepai/artifacts/prototypes/mobile-interaction/index.html`
 - 包名：`com.hepai.mobile`
@@ -17,6 +17,14 @@
 - 选中后在后台读取视频元数据：显示名、时长、分辨率、旋转和首帧缩略图；读不到时长或画面尺寸的视频不会被接受。
 - 两段都读取完成后「下一步 · 选择动作区间」才可用；关闭再打开选片抽屉会保留本次选择。
 
+### UI 基础：Lumo UI
+
+- 已接入 [nomanr/lumo-ui](https://github.com/nomanr/lumo-ui) **1.2.5** 的 Gradle 插件。Lumo UI 是代码生成式组件库，不是运行时依赖：主题、按钮、卡片、Chip、Slider、进度指示等源码生成在 `ui/lumo/` 下，工程可以按需要直接修改。
+- 主题 `HepaiLumoTheme` 使用 Hepai 的品牌色（深色背景、荧光绿 primary），外层同时保留 Material 3 主题；配色集中在 `ui/lumo/Color.kt` 和 `ui/theme/Theme.kt`。
+- 已使用 Lumo 的位置：主按钮、返回 / 更换素材按钮、底部参数与开始对齐、参数选项 Chip、时间线缩放 Slider、进度条与加载转圈、首页最近项目卡片、选片素材卡片、对齐结果映射曲线卡片、弹层关闭 / 取消按钮。
+- 运行时依赖 `com.nomanr:composables` 1.1.0 提供 Slider 的滑块实现；Lumo 的主题移除全局 `LocalTextStyle` 覆盖，避免影响尚未迁移的 Material 3 文案。
+- 完整说明、重新生成命令和许可信息见 [docs/lumo-ui.md](docs/lumo-ui.md)；当前弹层仍使用 Material 3 `ModalBottomSheet`，尚未全面替换成 Lumo 弹层。
+
 ### 对齐工作台
 
 - **预览**：两路 ExoPlayer，跟跳原片作为主画面，参考视频以可拖动小窗浮在主画面上方。
@@ -26,18 +34,20 @@
   - 点击主画面任意非小窗区域播放 / 暂停；顶部栏和小窗都有无障碍描述。
 - **共同时间线**：
   - 参考片段固定在共同时间 0；原片片段整体放在 `audioOffsetMs` 上。
-  - 时间线视口取两段素材的并集，参考片段和原片片段都完整显示；音频拖动时两边视频轨和音频轨一起按同一时间线重排，不再出现轨道被截断的现象。
-  - 参考 / 原片各自保留独立的起止点把手，拖动把手只改各自选区；音频偏移不会改写选区。
-  - 拖动视频时间线会定位共同播放头并实时更新预览；播放时以参考时间为时钟，原片按偏移同步。
+  - 时间线内容宽度 = 视口宽度 × 缩放，默认 `2.0×`、可调 `1.0×–4.0×`。`1.0×` 时整段适应屏幕，放大后左右滑动浏览；参考 / 原片视频轨和参考音频轨共用一个水平滚动位置，滑动任意一条会同步平移其他轨道。
+  - 顶部固定时间刻度条：点击 / 拖动刻度定位共同播放头并实时更新预览；拖动视频轨只滑动时间线，不改变播放头。视频轨背景这次也和播放头脱钩，避免“滑动 / 定位”手势冲突。
+  - 参考 / 原片各自保留独立起止点把手；音频偏移只移动原片片段，不改写选区。原片音频轴仍按之前约定可整条拖动，参考音频轨负责横向浏览。
+  - 播放时以参考时间为时钟，预览期间会自动横向跟随播放头；缩放变化时会把当前播放头保持到可视区。时间轴不再出现“整段都在屏幕上缩放、无法滚动”的限制。
 - **音频辅助轴**：
   - `AudioWaveformLoader` 用 `MediaExtractor` + `MediaCodec` 解码真实波形（240 个归一化采样）。
   - 参考音频固定，原片音频（连同原片视频）整条拖动；偏移按 50ms 步进，接近 0 时吸附到 0。
   - 偏移只用于预览和选区辅助，不做拉伸 / 变速；原片拖动时共同播放头尽量保持，若落到新的重叠窗口外则自动夹取。
+  - 音频轴顶部用有色圆点图例（参考音频 · 固定 / 原片音频 · 拖动），轨道和视频轨使用同一时间刻度。
   - 偏移、视频轨和小窗状态都保存在内存 / `rememberSaveable` 中，旋转不丢；进程被杀回到首页。
 - **对齐设置抽屉**：
   - 头部共享播放键、预览进度、重置、收起 / 展开。
-  - 底部固定显示对齐参数入口和「开始对齐」主按钮；抽屉收起后主按钮仍然可见。
-  - 上方控件滚动，避免小屏挤压预览。
+  - 底部固定显示对齐参数入口和「开始对齐」主按钮（Lumo 按钮）；抽屉收起后主按钮仍然可见。
+  - 缩放 Slider、固定刻度条、两条视频轨、音频轴和提示保持在同一可视区域；内容超出时仍可上下滚动。
 
 ### 模型对齐
 
@@ -45,13 +55,13 @@
   - 参数：采样率 `5 / 10 / 15 fps`，镜像 `自动 / 同侧 / 镜像`；默认 `10 fps`、`自动`。
   - 参数抽屉显示当前分析区间和「只执行模型对齐，尚未接入 HiGHS 平滑」的说明。
   - 点击「开始对齐」后暂停预览，在 `HepaiViewModel` 中启动可取消的任务；进度抽屉显示当前阶段和百分比，可取消。
-  - 完成后弹出结果：自动 / 指定镜像判定、匹配代价、两段检测率、耗时、分析区间、提示以及「参考 → 原片时间映射」曲线。
+  - 完成后弹出结果：自动 / 指定镜像判定、匹配代价、两段检测率、耗时、分析区间、提示以及「参考 → 原片时间映射」曲线（Lumo Card 容器）。
   - 模型结果保存在 ViewModel，旋转不丢；更换素材时重置。当前结果**只展示映射，尚未回写到预览 / 时间线**。
 - **引擎能力**：
   - C++ 数学核心：桌面 `hepai` 的 `types / pose / alignment` 切片通过 NDK + CMake 编译，JNI 入口是 `NativeAligner.align`；输出原始 `mapping / cost / mirrored / quality / warnings`，尚未接入 HiGHS 平滑。
   - 姿态推理：Media3 `FrameExtractor` 在 `5/10/15 fps` 网格抽帧，交给 MediaPipe Tasks Vision 1.4.0 的 PoseLandmarker（CPU / VIDEO，33 landmarks）。
   - `PoseExtractor` 把缺帧写成 33 组空点；姿态推理放在独立单线程，`FrameExtractor` 的构造 / 取帧 / 关闭始终在主线程。
-  - 模拟器实测（3 秒 × 2 段、10fps、自动镜像）：3 秒夹具在 UI 中跑完约 18 秒（冷） / 9.9 秒（热）；输出匹配代价 1.590、自动判断为同侧、检测率参考 77% / 原片 93%。这些数值与 instrumented 引擎测试一致。
+  - 模拟器实测：3 秒 × 2 段、10fps、自动镜像时 UI 约 18 秒（冷） / 9.9 秒（热），匹配代价 1.590、自动判断为同侧、检测率参考 77% / 原片 93%；20 秒 × 2 段、10fps、自动镜像时约 107 秒，匹配代价 1.630、检测率参考 98% / 原片 99%。
   - 已知差异：Android 端姿态检测率与桌面端不一致（测试夹具 0.77 / 0.93 对桌面 0.57 / 0.90），但把桌面姿态序列直接喂给 Android JNI 核心时，mapping 与 cost 在误差内一致；问题定位在 MediaPipe / 帧颜色路径，而不是 C++ 核心或 JNI。
 
 ### 还没有做
@@ -60,8 +70,9 @@
 - 多段替换、局部对齐和桌面端的高级对齐能力。
 - 成片编辑、配乐、对比、Media3 Transformer 预览与导出。
 - 项目列表持久化、自动保存、撤销 / 重做；把 Photo Picker 返回的素材复制进应用存储。
-- 真机性能与兼容性验证：MediaPipe 样本仍然较少，1080p / 4K 长视频需要真机测试；debug APK 约 103MB（3 个 ABI + 模型），发行时应使用 App Bundle 或拆 ABI。
+- 真机性能与兼容性验证：MediaPipe 样本仍然较少，1080p / 4K 长视频需要真机测试；debug APK 约 106MB（3 个 ABI + 模型），发行时应使用 App Bundle 或拆 ABI。
 - 横屏 / 平板布局（当前只按手机竖屏设计）。
+- Lumo 的 ModalBottomSheet / TopBar 等其余组件还没有全面替换，当前仍使用 Material 3 弹层与自定义顶栏。
 
 ## 测试与验证
 
@@ -72,21 +83,21 @@
 - `./gradlew :app:connectedDebugAndroidTest`：3 个 instrumented 测试通过。
   - `EnginePipelineTest`（2）：3 秒夹具端到端姿态 + 核心链路、桌面姿态序列核心一致性。
   - `AudioWaveformLoaderTest`（1）：真实波形解码和归一化。
-- `./gradlew :app:lintDebug`：通过（仍会有版本更新、InflateParams 等非阻断 warning）。
-- `./gradlew :app:assembleDebug`：debug APK 约 103MB，Kotlin 编译无 warning。
-- 模拟器上手工验证过：选片 → 对齐；小窗点击交换大小画面、拖动小窗；拖动视频时间轴实时更新预览；拖动原片音频使原片视频 / 音频一起移动且不改写选区；参数抽屉；进度 / 取消；3 秒夹具完整跑完模型对齐并显示结果。
+- `./gradlew :app:lintDebug`：通过（仍会有版本更新、InflateParams、Overdraw 等非阻断 warning）。
+- `./gradlew :app:assembleDebug`：debug APK 约 106MB，Kotlin 编译无 warning。
+- 模拟器上手工验证过：选片 → 对齐；小窗点击交换、拖动小窗；轨道横向滑动与刻度尺同步；点击 / 拖动刻度更新预览；缩放 Slider 1–4× 且保持播放头可见；播放时自动跟随；拖动原片音频使原片视频 / 音频一起移动且不改写选区；拖动选区把手；Lumo 参数 Chip；进度 / 取消；3 秒与 20 秒夹具完整跑完模型对齐并显示结果。
 
 当前机器没有连接 Android 真机；模拟器 `Medium_Phone_API_37.0` 在用。模拟器相册里有 20 秒测试视频，另有临时推入的 3 秒引擎夹具（只在模拟器里，没有打进 APK）。
 
 ## 截图
 
-| 对齐工作台 | 音频偏移后共同时间线 | 模型对齐参数 |
+| Lumo 对齐工作台（默认 2×） | 4× 缩放与刻度定位 | 音频偏移后共同时间线 |
 | --- | --- | --- |
-| ![对齐](artifacts/app-align-final-02-align.png) | ![音频拖动](artifacts/app-align-new-10-audio-drag.png) | ![参数](artifacts/app-align-new-11-params.png) |
+| ![对齐](artifacts/app-lumo-final-05-loaded.png) | ![缩放](artifacts/app-lumo-final-10-zoom4.png) | ![音频拖动](artifacts/app-lumo-final-11-audiodrag.png) |
 
-| 对齐进度 | 对齐结果 |
-| --- | --- |
-| ![进度](artifacts/app-align-new-12-running.png) | ![结果](artifacts/app-align-new-18-result.png) |
+| Lumo 参数 Chip | 对齐进度 | 对齐结果（Lumo 映射卡片） |
+| --- | --- | --- |
+| ![参数](artifacts/app-lumo-final-14-params.png) | ![进度](artifacts/app-lumo-final-15-progress.png) | ![结果](artifacts/app-lumo-final-17-result.png) |
 
 ## 快速开始
 
@@ -95,6 +106,13 @@ cd /Users/lishengxie/video-align/hepai-mobile
 ./gradlew :app:assembleDebug
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:lintDebug
+```
+
+Lumo UI 生成组件使用根工程的 `lumo` 任务；仅首次接入或需要增加组件时运行：
+
+```sh
+./gradlew lumo --plugin-help --no-configuration-cache
+./gradlew lumo --add Button --no-configuration-cache
 ```
 
 APK 在 `app/build/outputs/apk/debug/app-debug.apk`。
@@ -156,6 +174,8 @@ open -a "Android Studio" /Users/lishengxie/video-align/hepai-mobile
 | Lifecycle | 2.10.0（runtime-compose、viewmodel-compose、viewmodel-ktx） |
 | Media3 | 1.11.2（common / exoplayer / ui / inspector-frame；transformer 待接入） |
 | MediaPipe Tasks Vision | 1.4.0（CPU PoseLandmarker，模型 9MB） |
+| Lumo UI（Gradle 插件） | 1.2.5（代码生成，不打包进运行时） |
+| com.nomanr:composables | 1.1.0（Lumo Slider 运行时；Apache-2.0） |
 | AndroidX Test | runner 1.7.0 / ext-junit 1.3.0 |
 | JUnit | 4.13.2（纯逻辑单元测试） |
 
@@ -172,13 +192,16 @@ open -a "Android Studio" /Users/lishengxie/video-align/hepai-mobile
 │   ├── kotlin/com/hepai/mobile/
 │   │   ├── engine/                     # AlignmentEngine / PoseExtractor / NativeAligner / ModelAlignmentResult
 │   │   ├── media/                      # 素材元数据、缩略图条、音频波形、时间格式化
-│   │   └── ui/                         # home / import / align / theme
+│   │   └── ui/                         # home / import / align / theme / lumo（生成组件）
 │   └── res/
+├── lumo.properties                     # Lumo UI 生成配置
 ├── app/src/test/kotlin/                # 区间、音频共同时间线、时间格式化单元测试
 ├── app/src/androidTest/                # 引擎与波形 instrumented 测试 + 测试夹具
 ├── artifacts/                          # 模拟器截图与探测产物（本地、不提交）
 ├── docs/environment.md
 ├── docs/handoff.md
+├── docs/lumo-ui.md
+├── docs/licenses/
 ├── gradle/libs.versions.toml
 └── scripts/check-android-env.sh
 ```
@@ -189,4 +212,4 @@ open -a "Android Studio" /Users/lishengxie/video-align/hepai-mobile
 2. 引擎一致性 / 真机性能：继续评估 Android / 桌面姿态差异，做 1080p / 4K 长视频和真机性能测试。
 3. 项目状态与持久化：项目列表、自动保存、撤销 / 重做、素材复制到应用存储。
 4. 成片编辑 / 配乐 / 对比 / 导出：Media3 Transformer 接入。
-5. 针对参数 / 结果 / 取消流程补 UI / instrumented 测试；处理横屏 / 平板布局。
+5. Lumo 弹层 / 顶栏迁移，以及参数 / 结果 / 取消流程的 UI / instrumented 测试；处理横屏 / 平板布局。

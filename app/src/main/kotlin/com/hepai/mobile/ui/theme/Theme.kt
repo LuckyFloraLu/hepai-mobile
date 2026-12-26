@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import com.hepai.mobile.ui.lumo.HepaiLumoTheme
 
 /** 原型里重复出现的品牌色与面板色，供 Compose 页面直接取用。 */
 object HepaiColors {
@@ -50,5 +51,9 @@ private val HepaiDarkColorScheme =
 
 @Composable
 fun HepaiTheme(content: @Composable () -> Unit) {
-  MaterialTheme(colorScheme = HepaiDarkColorScheme, content = content)
+  // Lumo UI supplies the component theme (colors, typography, ripple); Material 3 stays for
+  // interop/compose primitives that haven't been migrated yet. Both share the Hepai palette.
+  HepaiLumoTheme(isDarkTheme = true) {
+    MaterialTheme(colorScheme = HepaiDarkColorScheme, content = content)
+  }
 }

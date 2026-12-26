@@ -1,9 +1,9 @@
 package com.hepai.mobile.ui.align
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -43,6 +41,13 @@ import com.hepai.mobile.engine.ModelAlignmentResult
 import com.hepai.mobile.engine.ModelAlignmentState
 import com.hepai.mobile.media.formatPreciseTime
 import com.hepai.mobile.ui.components.HepaiPrimaryButton
+import com.hepai.mobile.ui.lumo.HepaiLumoTheme
+import com.hepai.mobile.ui.lumo.components.Button as LumoButton
+import com.hepai.mobile.ui.lumo.components.ButtonVariant as LumoButtonVariant
+import com.hepai.mobile.ui.lumo.components.Chip as LumoChip
+import com.hepai.mobile.ui.lumo.components.Text as LumoText
+import com.hepai.mobile.ui.lumo.components.card.Card as LumoCard
+import com.hepai.mobile.ui.lumo.components.progressindicators.LinearProgressIndicator as LumoLinearProgressIndicator
 import com.hepai.mobile.ui.theme.HepaiColors
 import java.util.Locale
 
@@ -150,13 +155,11 @@ internal fun AlignmentParameterSheet(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        TextButton(onClick = onDismiss, modifier = Modifier.height(50.dp)) {
-          Text(
-            text = stringResource(R.string.align_close),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 13.sp,
-          )
-        }
+        LumoButton(
+          text = stringResource(R.string.align_close),
+          variant = LumoButtonVariant.PrimaryGhost,
+          onClick = onDismiss,
+        )
         HepaiPrimaryButton(
           text = stringResource(R.string.align_start),
           onClick = onStart,
@@ -215,9 +218,9 @@ internal fun ModelAlignmentSheet(
             lineHeight = 17.sp,
           )
           Spacer(Modifier.height(18.dp))
-          LinearProgressIndicator(
-            progress = { state.progress.coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+          LumoLinearProgressIndicator(
+            progress = state.progress.coerceIn(0f, 1f),
+            modifier = Modifier.fillMaxWidth(),
             color = HepaiColors.Accent,
             trackColor = HepaiColors.Line,
           )
@@ -330,16 +333,18 @@ private fun ModelAlignmentResultContent(
         fontWeight = FontWeight.Medium,
       )
       Spacer(Modifier.height(8.dp))
-      MappingCurve(
-        result = result,
-        modifier =
-          Modifier.fillMaxWidth()
-            .height(148.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(HepaiColors.SlotThumb)
-            .border(1.dp, HepaiColors.Line, RoundedCornerShape(14.dp))
-            .padding(10.dp),
-      )
+      LumoCard(
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, HepaiColors.Line),
+      ) {
+        MappingCurve(
+          result = result,
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(148.dp)
+              .padding(10.dp),
+        )
+      }
       Spacer(Modifier.height(6.dp))
       Row(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -502,27 +507,16 @@ private fun OptionPill(
   modifier: Modifier = Modifier,
   onClick: () -> Unit,
 ) {
-  Box(
-    modifier =
-      modifier
-        .height(42.dp)
-        .clip(RoundedCornerShape(12.dp))
-        .background(if (selected) HepaiColors.Accent else HepaiColors.SlotThumb)
-        .border(
-          1.dp,
-          if (selected) HepaiColors.Accent else HepaiColors.Line,
-          RoundedCornerShape(12.dp),
-        )
-        .clickable(onClick = onClick),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = label,
-      color = if (selected) HepaiColors.AccentInk else MaterialTheme.colorScheme.onSurfaceVariant,
-      fontSize = 12.sp,
-      fontWeight = FontWeight.Medium,
-    )
-  }
+  LumoChip(
+    selected = selected,
+    onClick = onClick,
+    modifier = modifier,
+    label = {
+      Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        LumoText(text = label, style = HepaiLumoTheme.typography.label2)
+      }
+    },
+  )
 }
 
 @Composable

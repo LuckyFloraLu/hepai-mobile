@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -47,6 +46,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import com.hepai.mobile.R
+import com.hepai.mobile.ui.lumo.components.progressindicators.CircularProgressIndicator as LumoCircularProgressIndicator
 import com.hepai.mobile.ui.theme.HepaiColors
 import kotlin.math.abs
 import kotlin.math.min
@@ -231,9 +231,10 @@ internal fun AlignPreview(
           modifier = Modifier.align(Alignment.Center).padding(24.dp).zIndex(3f)
         )
       !practiceReady || !referenceReady ->
-        CircularProgressIndicator(
+        LumoCircularProgressIndicator(
           modifier = Modifier.align(Alignment.Center).size(30.dp).zIndex(3f),
           color = HepaiColors.Accent,
+          trackColor = HepaiColors.Line,
           strokeWidth = 2.5.dp,
         )
       !isPlaying ->

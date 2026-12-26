@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,11 +24,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +34,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -66,9 +67,17 @@ import com.hepai.mobile.media.MediaRole
 import com.hepai.mobile.media.VideoAsset
 import com.hepai.mobile.media.formatPreciseTime
 import com.hepai.mobile.ui.components.HepaiPrimaryButton
+import com.hepai.mobile.ui.lumo.HepaiLumoTheme
+import com.hepai.mobile.ui.lumo.components.Button as LumoButton
+import com.hepai.mobile.ui.lumo.components.ButtonVariant as LumoButtonVariant
+import com.hepai.mobile.ui.lumo.components.IconButton as LumoIconButton
+import com.hepai.mobile.ui.lumo.components.IconButtonVariant as LumoIconButtonVariant
 import com.hepai.mobile.ui.theme.HepaiColors
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
 /**
@@ -384,6 +393,7 @@ fun AlignScreen(
 }
 
 private const val DEFAULT_ALIGN_FPS = 10
+private const val DEFAULT_TIMELINE_ZOOM = 2f
 private const val DEFAULT_ALIGN_MIRROR = "auto"
 
 @Composable
@@ -419,22 +429,25 @@ private fun AlignTopBar(
         overflow = TextOverflow.Ellipsis,
       )
     }
-    IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
+    LumoIconButton(
+      variant = LumoIconButtonVariant.Ghost,
+      shape = CircleShape,
+      onClick = onBack,
+      modifier = Modifier.align(Alignment.CenterStart),
+    ) {
       Icon(
         painter = painterResource(R.drawable.ic_chevron_left),
         contentDescription = stringResource(R.string.back),
-        tint = colors.onBackground,
+        tint = HepaiLumoTheme.colors.onBackground,
         modifier = Modifier.size(24.dp),
       )
     }
-    TextButton(onClick = onChangeMedia, modifier = Modifier.align(Alignment.CenterEnd)) {
-      Text(
-        text = stringResource(R.string.align_change_media),
-        color = HepaiColors.Accent,
-        fontSize = 12.5.sp,
-        fontWeight = FontWeight.Medium,
-      )
-    }
+    LumoButton(
+      text = stringResource(R.string.align_change_media),
+      variant = LumoButtonVariant.PrimaryGhost,
+      onClick = onChangeMedia,
+      modifier = Modifier.align(Alignment.CenterEnd),
+    )
   }
 }
 
@@ -472,6 +485,8 @@ private fun AlignDock(
   onStartAlignment: () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
+  val timelineScroll = rememberScrollState()
+  var timelineZoom by rememberSaveable { mutableStateOf(DEFAULT_TIMELINE_ZOOM) }
 
   Surface(
     modifier = Modifier.fillMaxWidth(),
@@ -527,60 +542,116 @@ private fun AlignDock(
         Column(
           modifier =
             Modifier.fillMaxWidth()
-              .heightIn(max = 320.dp)
+              .heightIn(max = 360.dp)
               .verticalScroll(rememberScrollState())
               .padding(horizontal = 24.dp)
               .padding(top = 2.dp, bottom = 12.dp),
         ) {
-          RangeEditor(
-            role = MediaRole.Reference,
-            title = stringResource(R.string.align_range_reference),
-            range = ranges.reference,
-            clipOffsetMs = 0L,
-            clipDurationMs = reference.durationMs,
-            frames = referenceFrames,
-            playheadMs = playheadMs,
-            timeline = timeline,
-            onSeekCommon = onSeekCommon,
-            onScrubStart = onScrubStart,
-            onScrubEnd = onScrubEnd,
-            onRangeChange = { startMs, endMs ->
-              onRangeChange(MediaRole.Reference, startMs, endMs)
-            },
-          )
-          Spacer(Modifier.height(8.dp))
-          RangeEditor(
-            role = MediaRole.Practice,
-            title = stringResource(R.string.align_range_practice),
-            range = ranges.practice,
-            clipOffsetMs = audioOffsetMs,
-            clipDurationMs = practice.durationMs,
-            frames = practiceFrames,
-            playheadMs = playheadMs,
-            timeline = timeline,
-            onSeekCommon = onSeekCommon,
-            onScrubStart = onScrubStart,
-            onScrubEnd = onScrubEnd,
-            onRangeChange = { startMs, endMs ->
-              onRangeChange(MediaRole.Practice, startMs, endMs)
-            },
-          )
-          Spacer(Modifier.height(6.dp))
-          AudioAxis(
-            loading = audioLoading,
-            available = audioAvailable,
-            offsetMs = audioOffsetMs,
-            referenceWaveform = referenceWaveform,
-            practiceWaveform = practiceWaveform,
-            referenceDurationMs = reference.durationMs,
-            practiceDurationMs = practice.durationMs,
-            timeline = timeline,
-            playheadMs = playheadMs,
-            onOffsetChange = onAudioOffsetChange,
-            onEditStart = onAudioEditStart,
-            onEditEnd = onAudioEditEnd,
-            onReset = onAudioReset,
-          )
+          BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val density = LocalDensity.current
+            val viewportWidthPx = with(density) { maxWidth.toPx() }
+            val spanMs = timeline.spanMs
+            val contentWidthPx = viewportWidthPx * timelineZoom
+
+            LaunchedEffect(isPlaying, timelineZoom, timeline.startMs, spanMs, viewportWidthPx) {
+              if (!isPlaying || timelineZoom <= 1.001f) return@LaunchedEffect
+              snapshotFlow { playheadMs.value }.collect { ms ->
+                val contentX =
+                  ((ms - timeline.startMs).toFloat() / spanMs.toFloat()) * contentWidthPx
+                val viewportX = contentX - timelineScroll.value
+                val leftEdge = viewportWidthPx * 0.15f
+                val rightEdge = viewportWidthPx * 0.85f
+                if (viewportX < leftEdge || viewportX > rightEdge) {
+                  val maxScroll = (contentWidthPx - viewportWidthPx).coerceAtLeast(0f)
+                  val target =
+                    (contentX - viewportWidthPx * 0.35f).coerceIn(0f, maxScroll)
+                  timelineScroll.scrollTo(target.roundToInt())
+                }
+              }
+            }
+
+            // Keep the current playhead visible when the timeline scale changes.
+            LaunchedEffect(timelineZoom, viewportWidthPx, timeline.startMs, spanMs) {
+              val maxScroll = (contentWidthPx - viewportWidthPx).coerceAtLeast(0f)
+              val expectedMax = maxScroll.roundToInt()
+              if (timelineScroll.maxValue + 2 < expectedMax) {
+                snapshotFlow { timelineScroll.maxValue }.first { it + 2 >= expectedMax }
+              }
+              val contentX =
+                ((playheadMs.value - timeline.startMs).toFloat() / spanMs.toFloat()) *
+                  contentWidthPx
+              val target =
+                (contentX - viewportWidthPx * 0.35f).coerceIn(0f, maxScroll)
+              timelineScroll.scrollTo(target.roundToInt())
+            }
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+              TimelineZoomRow(
+              zoom = timelineZoom,
+              onZoomChange = { timelineZoom = it.coerceIn(1f, 4f) },
+            )
+            Spacer(Modifier.height(2.dp))
+            TimelineRuler(
+              timeline = timeline,
+              scrollState = timelineScroll,
+              zoom = timelineZoom,
+              playheadMs = playheadMs,
+              onSeekCommon = onSeekCommon,
+              onScrubStart = onScrubStart,
+              onScrubEnd = onScrubEnd,
+            )
+            Spacer(Modifier.height(2.dp))
+            RangeEditor(
+              role = MediaRole.Reference,
+              title = stringResource(R.string.align_range_reference),
+              range = ranges.reference,
+              clipOffsetMs = 0L,
+              clipDurationMs = reference.durationMs,
+              frames = referenceFrames,
+              playheadMs = playheadMs,
+              timeline = timeline,
+              timelineZoom = timelineZoom,
+              scrollState = timelineScroll,
+              onRangeChange = { startMs, endMs ->
+                onRangeChange(MediaRole.Reference, startMs, endMs)
+              },
+            )
+            Spacer(Modifier.height(6.dp))
+            RangeEditor(
+              role = MediaRole.Practice,
+              title = stringResource(R.string.align_range_practice),
+              range = ranges.practice,
+              clipOffsetMs = audioOffsetMs,
+              clipDurationMs = practice.durationMs,
+              frames = practiceFrames,
+              playheadMs = playheadMs,
+              timeline = timeline,
+              timelineZoom = timelineZoom,
+              scrollState = timelineScroll,
+              onRangeChange = { startMs, endMs ->
+                onRangeChange(MediaRole.Practice, startMs, endMs)
+              },
+            )
+            Spacer(Modifier.height(4.dp))
+            AudioAxis(
+              loading = audioLoading,
+              available = audioAvailable,
+              offsetMs = audioOffsetMs,
+              referenceWaveform = referenceWaveform,
+              practiceWaveform = practiceWaveform,
+              referenceDurationMs = reference.durationMs,
+              practiceDurationMs = practice.durationMs,
+              timeline = timeline,
+              playheadMs = playheadMs,
+              timelineZoom = timelineZoom,
+              scrollState = timelineScroll,
+              onOffsetChange = onAudioOffsetChange,
+              onEditStart = onAudioEditStart,
+              onEditEnd = onAudioEditEnd,
+              onReset = onAudioReset,
+            )
+            }
+          }
         }
       }
 
@@ -603,16 +674,11 @@ private fun AlignDock(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          TextButton(
+          LumoButton(
+            text = stringResource(R.string.align_params),
+            variant = LumoButtonVariant.PrimaryOutlined,
             onClick = onOpenAlignmentParams,
-            modifier = Modifier.height(50.dp),
-          ) {
-            Text(
-              text = stringResource(R.string.align_params),
-              color = colors.onSurfaceVariant,
-              fontSize = 12.5.sp,
-            )
-          }
+          )
           Spacer(Modifier.width(6.dp))
           HepaiPrimaryButton(
             text =

@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-这台 Mac 上环境已经配置完成，工程已构建通过，并已在模拟器上验证「系统选片 → 对齐工作台（共同时间线 / 音频辅助轴 / 可拖动小窗）→ 模型对齐任务」流程，以及「MediaPipe 姿态推理 + JNI C++ 核心」的引擎 instrumented 测试。如果要手动在另一台机器复现，按本文步骤操作即可。
+这台 Mac 上环境已经配置完成，工程已构建通过，并已在模拟器上验证「系统选片 → Lumo 化对齐工作台（可缩放 / 可滑动时间线、音频辅助轴、可拖动小窗）→ 模型对齐任务」流程，以及「MediaPipe 姿态推理 + JNI C++ 核心」的引擎 instrumented 测试。如果要手动在另一台机器复现，按本文步骤操作即可。
 
 当前已安装：
 
@@ -48,6 +48,8 @@ cd /Users/lishengxie/video-align/hepai-mobile
 | Kotlin / Compose compiler | 2.3.20 | AGP 9 内置 Kotlin；只额外应用 Compose compiler 插件 |
 | Media3 | 1.11.2 | 已接入预览 / 对齐页（ExoPlayer + PlayerView）和 inspector-frame（引擎抽帧）；transformer 待接入 |
 | MediaPipe Tasks Vision | 1.4.0 | CPU PoseLandmarker，9MB 姿态模型随 APK |
+| Lumo UI（Gradle 插件） | 1.2.5 | 代码生成组件；不打包进运行时 |
+| com.nomanr:composables | 1.1.0 | Lumo Slider 运行时；Apache-2.0 |
 | JUnit | 4.13.2 | 区间、音频共同时间线和时间格式化单元测试 |
 | AndroidX Test | runner 1.7.0 / ext-junit 1.3.0 | 引擎 instrumented 测试 |
 | Lifecycle | 2.10.0 | viewmodel / runtime-compose |
@@ -193,6 +195,8 @@ Android lint：
 
 当前通过；会有版本更新、InflateParams、Overdraw 等非阻断 warning。
 
+Lumo UI 是代码生成组件（Gradle 插件 1.2.5）；组件源码已生成在仓库内，正常构建无需先生成，生成命令和许可见 [lumo-ui.md](lumo-ui.md)。
+
 引擎 instrumented 测试（需要模拟器 / 真机）：
 
 ```sh
@@ -217,18 +221,18 @@ Android lint：
 
 ## 7. 工程当前范围
 
-- 单模块 `:app`，Jetpack Compose + Material 3。
-- 已完成：首页、系统选片抽屉（Photo Picker，无存储权限）；对齐工作台（共同时间线、独立视频选区、真实音频辅助轴、可拖动小窗预览、共享播放 / 光标）；「MediaPipe PoseLandmarker + JNI C++ 数学核心」已经接到界面的模型对齐入口、参数、进度 / 取消和结果展示；AVD 上 UI 实测与 instrumented 测试通过。
-- 尚未开始：模型映射回写预览 / 时间线、HiGHS 流畅平滑、项目持久化、成片编辑、导出、真机兼容性与性能验证。
+- 单模块 `:app`，Jetpack Compose + Material 3 + Lumo UI 生成组件。
+- 已完成：首页、系统选片抽屉（Photo Picker，无存储权限）；对齐工作台（可滑动 / 可缩放时间线、独立视频选区、真实音频辅助轴、可拖动小窗预览、共享播放 / 光标）；「MediaPipe PoseLandmarker + JNI C++ 数学核心」已经接到界面的模型对齐入口、参数、进度 / 取消和结果展示；Lumo UI 组件接入；AVD 上 UI 实测与 instrumented 测试通过。
+- 尚未开始：模型映射回写预览 / 时间线、HiGHS 流畅平滑、项目持久化、成片编辑、导出、真机兼容性与性能验证；Lumo 弹层 / 顶栏等其余组件也未全面替换。
 - `compileSdk` 使用 `release(37) { minorApiLevel = 1 }`；`targetSdk = 36`，`minSdk = 28`。
 - AGP 9 默认开启 built-in Kotlin，因此工程不应用 `org.jetbrains.kotlin.android`；只应用 Android 应用插件和 Compose compiler 插件。
 - 版本目录里 Media3 1.11.2 已接入 `media3-common`、`media3-exoplayer`、`media3-ui`、`media3-inspector-frame`；`media3-ui-compose` 和 `media3-transformer` 还没有用。
-- 引擎：MediaPipe Tasks Vision 1.4.0 + 模型 9MB；`app/src/main/cpp` 用 NDK / CMake 构建。当前 debug APK 约 102MB，包含 arm64-v8a、armeabi-v7a、x86_64 三套 MediaPipe native 与自己的 `libhepai_core.so`。
+- 引擎：MediaPipe Tasks Vision 1.4.0 + 模型 9MB；`app/src/main/cpp` 用 NDK / CMake 构建。当前 debug APK 约 106MB，包含 arm64-v8a、armeabi-v7a、x86_64 三套 MediaPipe native 与自己的 `libhepai_core.so`。
 - 具体实现现状与下一步见 [handoff.md](handoff.md)。
 
 ## 8. 已知事项
 
-- 当前没有连接真机；模拟器已在运行，装机验证过选片 → 对齐工作台 → 模型对齐，以及 3 个 instrumented 测试（3 秒夹具 / 10fps；UI 中完整对齐首次约 18 秒、复跑约 9.9 秒）。
+- 当前没有连接真机；模拟器已在运行，装机验证过选片 → 对齐工作台 → 模型对齐，以及 3 个 instrumented 测试（3 秒夹具 / 10fps；UI 中完整对齐首次约 18 秒、复跑约 9.9 秒；20 秒夹具约 107 秒）。
 - Android Studio 已安装；命令行构建不需要 GUI。
 - 本机第一次加载依赖时出现过一次 TLS handshake / dependency download 失败，使用可复用的 Gradle 缓存重试后成功。若后续仍遇到，优先检查网络代理与重试，不要误改工程版本。
 - `:app:lintDebug` 之前曾在 configuration cache 锁处长时间卡住；本轮在 configuration cache 关闭的状态下已跑通，并修复了 blocker（Media3 C 常量、`UnstableApi` opt-in 等）。由于加入 externalNativeBuild / AndroidTest 后 Gradle 9.6 / AGP 9.5 会在保存任务图时卡住，`gradle.properties` 仍关闭 configuration cache；重新打开前先确认该问题消失。构建和模拟器验证不受影响。

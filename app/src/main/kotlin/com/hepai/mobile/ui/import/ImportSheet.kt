@@ -1,9 +1,9 @@
 package com.hepai.mobile.ui.import
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,10 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
@@ -51,6 +49,11 @@ import com.hepai.mobile.ui.components.fullLabelRes
 import com.hepai.mobile.ui.components.overlineRes
 import com.hepai.mobile.ui.components.pickSubtitleRes
 import com.hepai.mobile.ui.components.pickTitleRes
+import com.hepai.mobile.ui.lumo.components.card.Card as LumoCard
+import com.hepai.mobile.ui.lumo.components.card.CardDefaults as LumoCardDefaults
+import com.hepai.mobile.ui.lumo.components.progressindicators.CircularProgressIndicator as LumoCircularProgressIndicator
+import com.hepai.mobile.ui.lumo.components.IconButton as LumoIconButton
+import com.hepai.mobile.ui.lumo.components.IconButtonVariant as LumoIconButtonVariant
 import com.hepai.mobile.ui.theme.HepaiColors
 import kotlinx.coroutines.launch
 
@@ -114,7 +117,11 @@ fun ImportSheet(
             letterSpacing = (-0.4).sp,
           )
         }
-        IconButton(onClick = { hideThen(onDismiss) }) {
+        LumoIconButton(
+          variant = LumoIconButtonVariant.Ghost,
+          shape = CircleShape,
+          onClick = { hideThen(onDismiss) },
+        ) {
           Icon(
             painter = painterResource(R.drawable.ic_close),
             contentDescription = stringResource(R.string.close),
@@ -206,18 +213,22 @@ private fun MediaSlotCard(
   val colors = MaterialTheme.colorScheme
   val accent = role.accentColor
   val filled = state.asset != null
-  val shape = RoundedCornerShape(16.dp)
 
-  Row(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clip(shape)
-        .background(HepaiColors.Slot)
-        .border(1.dp, if (filled) accent.copy(alpha = 0.32f) else HepaiColors.Line, shape)
-        .clickable(enabled = enabled, onClick = onClick)
-        .padding(10.dp),
-    verticalAlignment = Alignment.CenterVertically,
+  LumoCard(
+    onClick = onClick,
+    enabled = enabled,
+    modifier = Modifier.fillMaxWidth(),
+    colors =
+      LumoCardDefaults.cardColors(
+        containerColor = HepaiColors.Slot,
+        contentColor = colors.onBackground,
+      ),
+    border = BorderStroke(1.dp, if (filled) accent.copy(alpha = 0.32f) else HepaiColors.Line),
   ) {
+    Row(
+      modifier = Modifier.padding(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
     Box(
       modifier =
         Modifier.size(width = 50.dp, height = 74.dp)
@@ -230,10 +241,10 @@ private fun MediaSlotCard(
       val bitmap = remember(thumbnail) { thumbnail?.asImageBitmap() }
       when {
         state.isLoading ->
-          CircularProgressIndicator(
+          LumoCircularProgressIndicator(
             modifier = Modifier.size(20.dp),
             color = accent,
-            strokeWidth = 2.dp,
+            trackColor = HepaiColors.Line,
           )
         bitmap != null ->
           Image(
@@ -290,5 +301,6 @@ private fun MediaSlotCard(
       fontSize = 12.sp,
       fontWeight = FontWeight.Medium,
     )
+    }
   }
 }
