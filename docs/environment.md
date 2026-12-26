@@ -1,0 +1,208 @@
+# 合拍 Android 开发环境
+
+更新时间：2026-12-26。
+
+## 当前状态
+
+这台 Mac 上环境已经配置完成，工程已构建通过，并已在模拟器上验证「系统选片 → Media3 双路预览」流程。如果要手动在另一台机器复现，按本文步骤操作即可。
+
+当前已安装：
+
+- macOS 26.7.3，Apple Silicon；Homebrew、Git、Xcode Command Line Tools 已有。
+- Android Studio Rabbit 3 / 2026.2.3 Patch 1（Homebrew cask `2026.2.3.7`）
+- OpenJDK 21.0.13.1（Homebrew `openjdk@21`，keg-only；已软链到用户目录）
+- Android SDK Platform 37.1、Build-Tools 36.0.0、Platform-Tools 37.0.3、Command-line Tools 24.0
+- NDK r30 / `30.0.16248370`
+- CMake `3.31.6`
+- Gradle Wrapper 9.6.0
+- Android Emulator 37.3.10；AVD `Medium_Phone_API_37.0`（API 37.0 / arm64 / Google Play，当前在用）
+
+未安装 / 未连接：
+
+- Android 真机（当前没有 `adb devices`，需要连接并允许 USB 调试；模拟器组件和 AVD 已在）
+
+首次构建验证：
+
+```sh
+cd /Users/lishengxie/video-align/hepai-mobile
+./gradlew :app:assembleDebug
+```
+
+结果：`BUILD SUCCESSFUL`，APK 在 `app/build/outputs/apk/debug/app-debug.apk`。
+
+## 目标环境
+
+| 项 | 版本 | 用途 |
+| --- | --- | --- |
+| Android Studio | Rabbit 3 / 2026.2.3 Patch 1（Apple Silicon） | IDE、SDK Manager、Emulator、Gradle 同步 |
+| JDK | 21（OpenJDK 21 或 Temurin 21） | 终端 / Gradle 构建；AGP 9.5 最低要求 JDK 17 |
+| Android Gradle Plugin | 9.5.3 | 工程构建插件 |
+| Gradle | 9.6.0 | Gradle Wrapper |
+| Android SDK Platform | 37.1 | `compileSdk = 37.1` |
+| Android Build-Tools | 36.0.0 | AGP 9.5 默认版本 |
+| Target SDK | 36 | 真机 / 模拟器验收目标 |
+| Min SDK | 28 | 最低 Android 9 |
+| NDK | r30 LTS / 30.0.16248370 | 后续复用 `hepai` C++ 核心、JNI |
+| CMake | 3.31.6 | 原生库构建 |
+| Compose BOM | 2026.12.00 | Compose UI 1.13.1 / Material3 1.5.0 |
+| Kotlin / Compose compiler | 2.3.20 | AGP 9 内置 Kotlin；只额外应用 Compose compiler 插件 |
+| Media3 | 1.11.2 | 已接入预览（ExoPlayer + PlayerView）；transformer 待接入 |
+| Lifecycle | 2.10.0 | viewmodel / runtime-compose |
+
+备注：
+- Android Studio Rabbit 3 自带 JBR 25；IDE 使用它没有问题。终端和 CI 建议用 JDK 21。
+- AGP 9.5 默认启用内置 Kotlin，不需要再应用 `org.jetbrains.kotlin.android`。
+- Compose 1.13.1 要求 compileSdk 37.1，因此 SDK Platform 必须装 37.1，不是仅 37.0。
+- Compose BOM 2026.12.00 当前包含 Compose UI 1.13.1、Material3 1.5.0。
+
+参考：
+
+- [Android Studio Rabbit 3](https://developer.android.com/studio/releases)
+- [AGP 9.5 release notes](https://developer.android.com/build/releases/agp-9-5-0-release-notes)
+- [Built-in Kotlin migration](https://developer.android.com/build/migrate-to-built-in-kotlin)
+- [Compose BOM](https://developer.android.com/develop/ui/compose/bom)
+- [Compose 1.13 release notes](https://developer.android.com/jetpack/androidx/releases/compose-ui)
+- [Android NDK downloads](https://developer.android.com/ndk/downloads)
+- [Media3 releases](https://developer.android.com/jetpack/androidx/releases/media3)
+
+## 1. 安装 IDE 和 JDK
+
+```sh
+brew install --cask android-studio
+```
+
+JDK 21 有两种装法：
+
+```sh
+# 不需要管理员密码；本机采用这一种
+brew install openjdk@21
+ln -sfn /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk \
+  "$HOME/Library/Java/JavaVirtualMachines/openjdk-21.jdk"
+```
+
+或者：
+
+```sh
+# 安装 pkg，会要求 macOS 管理员密码
+brew install --cask temurin@21
+```
+
+安装 Android Studio 后第一次启动它，完成初始化引导。教程里安装 Android Studio 后自带 JBR 25；它用于 IDE 自身，终端仍建议按上面的步骤安装 JDK 21。
+
+## 2. 安装 Android 命令行工具和 SDK
+
+Homebrew 安装的命令行工具：
+
+```sh
+brew install --cask android-commandlinetools
+```
+
+然后设置临时环境变量：
+
+```sh
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:/opt/homebrew/bin:$PATH"
+```
+
+安装 SDK 组件：
+
+```sh
+android sdk --sdk="$ANDROID_HOME" install "platforms/android-37.1"
+android sdk --sdk="$ANDROID_HOME" install "build-tools/36.0.0"
+android sdk --sdk="$ANDROID_HOME" install "cmdline-tools/latest"
+android sdk --sdk="$ANDROID_HOME" install "cmake/3.31.6"
+android sdk --sdk="$ANDROID_HOME" install "ndk/30.0.16248370"
+```
+
+也可以直接打开 Android Studio：
+
+**Settings → Languages & Frameworks → Android SDK**，在 SDK Platforms 里勾选 **Android 37.1**，在 SDK Tools 里勾选 Build-Tools 36.0.0、Platform-Tools、Command-line Tools (latest)、NDK (Side by side) 30.0.16248370、CMake 3.31.6。
+
+> Android SDK 管理现在推荐 `android sdk`；旧的 `sdkmanager` 会给出 deprecated 提示并转用新命令。本机仍保留了旧工具，但安装以后者为准。
+
+不用单独安装 `emulator`/系统镜像，除非要用模拟器。真机通常更适合验证视频解码、MediaPipe 和导出性能。
+
+## 3. 写入 Shell 环境
+
+在 `~/.zshrc` 中加入：
+
+```sh
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:/opt/homebrew/bin:$PATH"
+```
+
+重新打开终端后确认：
+
+```sh
+java -version
+adb version
+sdkmanager --version
+```
+
+Android Studio 内再检查：
+
+- **Android Studio → Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK**：选 JDK 21（或 IDE 自带的 JBR）。
+- SDK 路径指向 `~/Library/Android/sdk`。
+
+## 4. 检查脚本
+
+工程自带：
+
+```sh
+cd /Users/lishengxie/video-align/hepai-mobile
+./scripts/check-android-env.sh
+```
+
+它会检查 Android Studio、JDK、SDK 平台 / Build-Tools / Platform-Tools / NDK / CMake、adb 和已连接设备。当前这台机器的结果是 15 passed、1 warning（未连接真机）。
+
+## 5. 首次构建
+
+```sh
+cd /Users/lishengxie/video-align/hepai-mobile
+./gradlew :app:assembleDebug
+```
+
+第一次会下载 Gradle Wrapper、AGP 和 AndroidX 依赖；本机的依赖缓存已建立。构建成功后会生成：
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+如果依赖下载出现 TLS/超时，先重试一次；本机在下载失败一次后重试成功。需要更低并发时可加 `--max-workers=2`。
+
+## 6. 真机或模拟器
+
+真机：
+
+1. 设备打开「开发者选项 → USB 调试」。
+2. 连接 Mac，允许 USB 调试授权。
+3. `adb devices` 能看到设备。
+4. 设备建议 Android 9（API 28）以上、64 位 arm64；用 Android 14/15/16 真机做视频与性能验收。
+
+模拟器（可选）：
+
+- 在 Android Studio 的 Device Manager 中安装 API 36 或 37 的 arm64-v8a 系统镜像，然后创建 AVD。
+- 模拟器可以验证 UI 和基本播放，但不能替代真机的视频编解码、姿态推理和导出性能验收。
+
+## 7. 工程当前范围
+
+- 单模块 `:app`，Jetpack Compose + Material 3。
+- 已完成：首页、系统选片抽屉（Photo Picker，无存储权限）、Media3 双路预览。
+- 尚未开始：动作区间 / 对齐面板、项目持久化、成片编辑、导出、C++ 核心 / MediaPipe。
+- `compileSdk` 使用 `release(37) { minorApiLevel = 1 }`；`targetSdk = 36`，`minSdk = 28`。
+- AGP 9 默认开启 built-in Kotlin，因此工程不应用 `org.jetbrains.kotlin.android`；只应用 Android 应用插件和 Compose compiler 插件。
+- 版本目录里 Media3 1.11.2 已接入 `media3-common`、`media3-exoplayer`、`media3-ui`；`media3-ui-compose` 和 `media3-transformer` 还没有用。
+- 具体实现现状与下一步见 [handoff.md](handoff.md)。
+
+## 8. 已知事项
+
+- 当前没有连接真机；模拟器已在运行，装机验证过选片 → 预览。
+- Android Studio 已安装；命令行构建不需要 GUI。
+- 本机第一次加载依赖时出现过一次 TLS handshake / dependency download 失败，使用可复用的 Gradle 缓存重试后成功。若后续仍遇到，优先检查网络代理与重试，不要误改工程版本。
+- `:app:lintDebug` 曾在 configuration cache 锁处长时间卡住，没有拿到 lint 报告；如需 lint，先 `./gradlew --stop`，再试 `--no-configuration-cache` 并设置超时。构建和模拟器验证不受影响。
+- 本机采用 `openjdk@21`（keg-only）而非 Temurin：因为 `brew install --cask temurin@21` 的 pkg 安装需要管理员密码，而当前执行环境没有 sudo 密码。JDK 21 的版本与用途不受影响。
+- 模拟器相册里有测试视频；原型演示素材没有打进 APK。

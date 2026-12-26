@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">合拍</string>
+  <string name="brand_mark">合</string>
+  <string name="brand_wordmark">合拍</string>
+  <string name="brand_subtitle">HEPAI MOBILE</string>
+  <string name="local_processing">本机处理</string>
+
+  <string name="hero_eyebrow">QUICK ALIGN</string>
+  <string name="hero_title">两段动作，\n对到同一拍。</string>
+  <string name="hero_subtitle">导入参考与跟跳原片，选出共同动作区间，自动生成节奏映射。</string>
+  <string name="new_project">新建对齐项目</string>
+  <string name="chip_model_align">模型对齐</string>
+  <string name="chip_interval_scale">区间等比</string>
+  <string name="chip_no_upload">不上传素材</string>
+  <string name="recent_projects">最近项目</string>
+  <string name="project_count">%1$d 个</string>
+  <string name="projects_empty_title">还没有对齐项目</string>
+  <string name="projects_empty_subtitle">选两段素材，开始第一个对齐项目。</string>
+  <string name="projects_empty_action">新建</string>
+  <string name="home_footnote">素材只在本机处理 · 建议选择 15–30 秒、动作清晰的片段</string>
+
+  <string name="import_eyebrow">NEW ALIGNMENT</string>
+  <string name="import_title">新建对齐项目</string>
+  <string name="import_lead">先放入一段标准示范，再放入你的跟跳视频。</string>
+  <string name="slot_reference_overline">REFERENCE</string>
+  <string name="slot_reference_title">选择参考视频</string>
+  <string name="slot_reference_subtitle">标准示范，作为节奏基准</string>
+  <string name="slot_practice_overline">PRACTICE</string>
+  <string name="slot_practice_title">选择跟跳原片</string>
+  <string name="slot_practice_subtitle">你的视频，将被调整节奏</string>
+  <string name="slot_action_pick">选择</string>
+  <string name="slot_action_replace">更换</string>
+  <string name="slot_reading">读取中</string>
+  <string name="import_note">素材只在本机读取，不会上传。</string>
+  <string name="import_next">下一步 · 预览素材</string>
+  <string name="import_error_unreadable">无法读取%1$s，请换一段视频试试</string>
+  <string name="role_reference_full">参考视频</string>
+  <string name="role_practice_full">跟跳原片</string>
+  <string name="close">关闭</string>
+
+  <string name="back">返回</string>
+  <string name="unnamed_video">视频</string>
+  <string name="preview_title">素材预览</string>
+  <string name="preview_subtitle">参考与跟跳原片同步播放</string>
+  <string name="preview_change_media">更换素材</string>
+  <string name="preview_ready">素材已就绪</string>
+  <string name="preview_play">播放预览</string>
+  <string name="preview_pause">暂停预览</string>
+  <string name="preview_playing">正在预览</string>
+  <string name="preview_play_hint">两段素材同步起播 · 参考静音</string>
+  <string name="preview_error">视频无法播放，请更换素材</string>
+  <string name="label_reference">参考</string>
+  <string name="label_practice">原片</string>
+</resources>

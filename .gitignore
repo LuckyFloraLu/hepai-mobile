@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Android Studio / Gradle / Kotlin
+.idea/
+.gradle/
+.kotlin/
+local.properties
+*.iml
+captures/
+**/build/
+.externalNativeBuild/
+.cxx/
+
+# Local toolchain downloads and verification artifacts
+.deps/
+.build/
+artifacts/
+
+# Signing / secrets
+*.jks
+*.keystore
+keystore.properties
