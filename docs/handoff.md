@@ -15,7 +15,7 @@
 - 产品原型：`/Users/lishengxie/video-align/hepai/artifacts/prototypes/mobile-interaction/index.html`
   - 配套文件同目录：`preview.png`、`styles.css`、`app.js`、`README.md`
   - 原型素材仅供设计评审，**没有打进 APK**；模拟器系统相册里另有测试视频。
-- 当前 Git 状态：`main` 已提交。初始 commit `45e10d9` 包含工程、选片与 Media3 预览；动作区间面板随后已作为第二个 commit 提交（用 `git log` 查看）。
+- 当前 Git 状态：`main` 已提交，包含初始工程与 Media3 预览（`45e10d9`）、动作区间面板（`84124db`）和帧旋转修复三个 commit；以 `git log` 为准。
 
 ## 已完成
 
@@ -38,7 +38,7 @@
   - 播放错误显示「视频无法播放，请更换素材」。
 - 区间编辑：
   - `ui/align/AlignRanges.kt`：`ClipRange(startMs, endMs)`、`AlignRanges`、`clampRange`；最短选区 0.5 秒。
-  - `media/VideoFrameStripLoader.kt`：后台抽取 10 帧、每帧最大 160px，生成缩略图条；加载失败返回空列表，轨道会显示占位渐变。
+  - `media/VideoFrameStripLoader.kt`：后台抽取 10 帧、每帧最大 160px，生成缩略图条；`getFrameAtTime / getScaledFrameAtTime` 不应用旋转元数据，所以抽帧后手动旋转（`BitmapRotation.kt`）。加载失败返回空列表，轨道会显示占位渐变。
   - 轨道上用两端把手调整起点 / 终点；拖拽时用 `rememberUpdatedState` 保存手势开始时的区间基准，防止状态更新打断手势。
   - 点缩略图条任意位置定位对应视频（约 40ms 后同步到时间状态）；「取起点 / 取终点」读取当前播放头位置写入选区，仍受 0.5 秒最短选区约束。
   - 显示 `00:05.7 – 00:20.0`、选区和底部摘要；「重置」恢复整段；抽屉可收起 / 展开，收起后只剩标题栏。
@@ -144,6 +144,7 @@ adb -s emulator-5554 emu kill
 - `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignScreen.kt`：对齐页、逐路播放、区间编辑器、抽屉
 - `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignRanges.kt`：区间模型与最短选区约束
 - `app/src/main/kotlin/com/hepai/mobile/media/VideoFrameStripLoader.kt`：缩略图条抽帧
+- `app/src/main/kotlin/com/hepai/mobile/media/BitmapRotation.kt`：按视频旋转元数据纠正帧方向
 - `app/src/main/kotlin/com/hepai/mobile/ui/import/ImportSheet.kt`：选片抽屉
 - `app/src/main/kotlin/com/hepai/mobile/ui/home/HomeScreen.kt`：首页
 - `app/src/main/kotlin/com/hepai/mobile/ui/theme/Theme.kt`：配色

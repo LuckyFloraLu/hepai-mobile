@@ -23,7 +23,7 @@
 - 跟跳原片全屏，参考视频在右上角以画中画显示；原片有声音，参考静音。
 - **逐路播放**：点原片画面、画中画或区间编辑器里的播放键，分别播放 / 暂停对应视频；进入后台自动暂停，离开对齐页时释放播放器。
 - **区间编辑**使用真实视频数据：
-  - 后台用 `MediaMetadataRetriever` 抽取 10 帧，生成两段视频的缩略图条。
+  - 后台用 `MediaMetadataRetriever` 按旋转元数据纠正方向后抽取 10 帧，生成两段视频的缩略图条。
   - 拖动两端把手调整参考 / 原片区间，选区最短 0.5 秒。
   - 点缩略图条任意位置可定位对应视频；点「取起点 / 取终点」把当前播放头位置写入选区。
   - 实时显示区间起止、选区时长和底部摘要；点「重置」恢复整段素材。
@@ -124,6 +124,7 @@ open -a "Android Studio" /Users/lishengxie/video-align/hepai-mobile
 │   │   │   ├── VideoAsset.kt
 │   │   │   ├── VideoMetadataLoader.kt
 │   │   │   ├── VideoFrameStripLoader.kt
+│   │   │   ├── BitmapRotation.kt
 │   │   │   └── MediaFormatting.kt
 │   │   └── ui/
 │   │       ├── home/HomeScreen.kt

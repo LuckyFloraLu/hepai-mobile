@@ -125,6 +125,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
               context = context,
               uri = ready.reference.uri,
               durationMs = ready.reference.durationMs,
+              rotationDegrees = ready.reference.rotationDegrees,
             )
           }
         val practiceFrames =
@@ -133,6 +134,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
               context = context,
               uri = ready.practice.uri,
               durationMs = ready.practice.durationMs,
+              rotationDegrees = ready.practice.rotationDegrees,
             )
           }
         if (stripOwner != owner) return@launch

@@ -10,6 +10,7 @@ data class VideoAsset(
   val durationMs: Long,
   val width: Int,
   val height: Int,
+  val rotationDegrees: Int = 0,
   val thumbnail: Bitmap? = null,
 )
 

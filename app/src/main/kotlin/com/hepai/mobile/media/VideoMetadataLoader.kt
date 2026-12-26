@@ -50,7 +50,8 @@ object VideoMetadataLoader {
         durationMs = durationMs,
         width = width,
         height = height,
-        thumbnail = loadThumbnail(context, retriever, uri),
+        rotationDegrees = rotation,
+        thumbnail = loadThumbnail(context, retriever, uri, rotation),
       )
     } catch (_: Exception) {
       null
@@ -78,6 +79,7 @@ object VideoMetadataLoader {
     context: Context,
     retriever: MediaMetadataRetriever,
     uri: Uri,
+    rotationDegrees: Int,
   ): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       val systemThumbnail =
@@ -91,7 +93,7 @@ object VideoMetadataLoader {
     val frame =
       runCatching { retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) }
         .getOrNull() ?: return null
-    return scaleDown(frame, THUMBNAIL_PX)
+    return scaleDown(frame.rotatedBy(rotationDegrees), THUMBNAIL_PX)
   }
 
   private fun scaleDown(source: Bitmap, maxSize: Int): Bitmap {

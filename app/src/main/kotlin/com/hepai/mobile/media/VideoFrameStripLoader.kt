@@ -17,6 +17,7 @@ object VideoFrameStripLoader {
     context: Context,
     uri: Uri,
     durationMs: Long,
+    rotationDegrees: Int = 0,
     frameCount: Int = FRAME_COUNT,
   ): List<Bitmap> {
     if (durationMs <= 0L || frameCount <= 0) return emptyList()
@@ -29,12 +30,14 @@ object VideoFrameStripLoader {
           val timeMs = sampleTimeMs(index, frameCount, durationMs)
           val frame =
             runCatching {
-                retriever.getScaledFrameAtTime(
-                  timeMs * 1000L,
-                  MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                  FRAME_MAX_PX,
-                  FRAME_MAX_PX,
-                )
+                retriever
+                  .getScaledFrameAtTime(
+                    timeMs * 1000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    FRAME_MAX_PX,
+                    FRAME_MAX_PX,
+                  )
+                  ?.rotatedBy(rotationDegrees)
               }
               .getOrNull()
           if (frame != null) add(frame)
