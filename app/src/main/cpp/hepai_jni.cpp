@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -84,6 +85,83 @@ void throw_java(JNIEnv* env, const std::exception& error) {
   }
 }
 } // namespace
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_hepai_mobile_engine_NativeAligner_smoothTiming(
+    JNIEnv* env, jobject, jstring requestValue) {
+  try {
+    if (requestValue == nullptr) throw std::invalid_argument("平滑请求为空");
+    const char* text = env->GetStringUTFChars(requestValue, nullptr);
+    if (text == nullptr) throw std::runtime_error("读取平滑请求失败");
+    std::string requestText(text);
+    env->ReleaseStringUTFChars(requestValue, text);
+
+    Json request;
+    try {
+      request = Json::parse(requestText);
+    } catch (const Json::exception&) {
+      throw std::invalid_argument("平滑请求格式无效");
+    }
+    if (!request.contains("mapping") || !request["mapping"].is_object())
+      throw std::invalid_argument("平滑请求缺少时间映射");
+    const double referenceDuration = request.at("referenceDuration").get<double>();
+    const double practiceDuration = request.at("practiceDuration").get<double>();
+    const double practiceStart = request.at("practiceStart").get<double>();
+    const double practiceEnd = request.at("practiceEnd").get<double>();
+    if (!std::isfinite(referenceDuration) || referenceDuration <= 0. ||
+        !std::isfinite(practiceDuration) || practiceDuration <= 0. ||
+        !std::isfinite(practiceStart) || !std::isfinite(practiceEnd) || practiceStart < 0. ||
+        practiceStart >= practiceEnd || practiceEnd > practiceDuration + 1e-6)
+      throw std::invalid_argument("平滑分析区间或素材时长无效");
+
+    Json timing = default_timing();
+    timing["mode"] = "smooth";
+    timing["minRate"] = request.at("minRate").get<double>();
+    timing["maxRate"] = request.at("maxRate").get<double>();
+    timing["maxRateChange"] = request.at("maxRateChange").get<double>();
+    Json doc = {
+        {"reference", {{"duration", referenceDuration}}},
+        {"practice", {{"duration", practiceDuration}}},
+        {"mapping", request["mapping"]},
+        {"anchors", Json::array()},
+        {"analysis", Json::object()},
+        {"timing", timing},
+        {"model", {{"sourceRange", {{"start", practiceStart}, {"end", practiceEnd}}}}},
+    };
+    Json ready = prepare_timing(doc);
+    if (!ready.contains("timing") || !ready["timing"].contains("applied") ||
+        ready["timing"]["applied"].is_null())
+      throw std::runtime_error("流畅映射未生成");
+    const Json& applied = ready["timing"]["applied"];
+    Mapping mapping = alignment_map(ready);
+    if (mapping.reference.size() < 2 || mapping.reference.front() >= mapping.reference.back())
+      throw std::runtime_error("流畅映射为空");
+    const double average =
+        (mapping.practice.back() - mapping.practice.front()) /
+        (mapping.reference.back() - mapping.reference.front());
+    double minSpeed = std::numeric_limits<double>::infinity();
+    double maxSpeed = -std::numeric_limits<double>::infinity();
+    for (size_t i = 1; i < mapping.reference.size(); ++i) {
+      const double rate = (mapping.practice[i] - mapping.practice[i - 1]) /
+                          (mapping.reference[i] - mapping.reference[i - 1]);
+      minSpeed = std::min(minSpeed, rate);
+      maxSpeed = std::max(maxSpeed, rate);
+    }
+    Json out = {
+        {"mapping", mapping},
+        {"average", average},
+        {"min_speed", minSpeed},
+        {"max_speed", maxSpeed},
+        {"max_offset", applied.value("maxOffset", 0.0)},
+        {"fallback", applied.value("fallback", false)},
+        {"issues", applied.value("issues", Json::array())},
+    };
+    const std::string textOut = out.dump();
+    return env->NewStringUTF(textOut.c_str());
+  } catch (const std::exception& error) {
+    throw_java(env, error);
+    return nullptr;
+  }
+}
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_hepai_mobile_engine_NativeAligner_align(
     JNIEnv* env, jobject, jdoubleArray referenceTimes, jfloatArray referencePoints,

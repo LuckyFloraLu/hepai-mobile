@@ -127,6 +127,65 @@ class EnginePipelineTest {
    * wrapper match the desktop binary, the mapping and cost must agree up to JSON precision.
    */
   @Test
+  fun smoothTimingMatchesDesktop() {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val golden =
+      JSONObject(
+        instrumentation.context.assets
+          .open("engine/timing-golden.json")
+          .bufferedReader()
+          .use { it.readText() }
+      )
+    val expected = golden.getJSONObject("expected")
+    val request =
+      JSONObject()
+        .put("referenceDuration", golden.getDouble("referenceDuration"))
+        .put("practiceDuration", golden.getDouble("practiceDuration"))
+        .put("practiceStart", golden.getDouble("practiceStart"))
+        .put("practiceEnd", golden.getDouble("practiceEnd"))
+        .put("minRate", golden.getDouble("minRate"))
+        .put("maxRate", golden.getDouble("maxRate"))
+        .put("maxRateChange", golden.getDouble("maxRateChange"))
+        .put("mapping", golden.getJSONObject("mapping"))
+    val result = JSONObject(NativeAligner.smoothTiming(request.toString()))
+
+    val actualMapping = result.getJSONObject("mapping")
+    val expectedMapping = expected.getJSONObject("mapping")
+    val actualReference = actualMapping.getJSONArray("reference")
+    val actualPractice = actualMapping.getJSONArray("practice")
+    val expectedReference = expectedMapping.getJSONArray("reference")
+    val expectedPractice = expectedMapping.getJSONArray("practice")
+    assertEquals(expectedReference.length(), actualReference.length())
+    assertEquals(expectedPractice.length(), actualPractice.length())
+    for (i in 0 until expectedReference.length()) {
+      assertEquals(expectedReference.getDouble(i), actualReference.getDouble(i), 2e-5)
+    }
+    for (i in 0 until expectedPractice.length()) {
+      assertEquals(expectedPractice.getDouble(i), actualPractice.getDouble(i), 2e-5)
+    }
+    assertEquals(expected.getDouble("average"), result.getDouble("average"), 1e-5)
+    assertEquals(expected.getDouble("min_speed"), result.getDouble("min_speed"), 1e-5)
+    assertEquals(expected.getDouble("max_speed"), result.getDouble("max_speed"), 1e-5)
+    assertEquals(expected.getDouble("max_offset"), result.getDouble("max_offset"), 1e-5)
+    assertEquals(expected.getBoolean("fallback"), result.getBoolean("fallback"))
+    val expectedIssues = expected.getJSONArray("issues")
+    val actualIssues = result.getJSONArray("issues")
+    assertEquals(expectedIssues.length(), actualIssues.length())
+    for (i in 0 until expectedIssues.length()) {
+      val expectedIssue = expectedIssues.getJSONObject(i)
+      val actualIssue = actualIssues.getJSONObject(i)
+      assertEquals(expectedIssue.getString("kind"), actualIssue.getString("kind"))
+      assertEquals(expectedIssue.getDouble("start"), actualIssue.getDouble("start"), 1e-5)
+      assertEquals(expectedIssue.getDouble("end"), actualIssue.getDouble("end"), 1e-5)
+    }
+    Log.i(
+      tag,
+      "Smooth timing parity: samples=${actualReference.length()}, " +
+        "average=${result.getDouble("average")}, maxOffset=${result.getDouble("max_offset")}",
+    )
+  }
+
+  @Test
   fun desktopPoseSequenceMatchesDesktopAlignment() {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val golden =

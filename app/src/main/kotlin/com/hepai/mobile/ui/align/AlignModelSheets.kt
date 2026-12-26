@@ -36,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hepai.mobile.R
+import com.hepai.mobile.engine.AlignmentTimingMode
+import com.hepai.mobile.engine.AlignmentTimingPolicy
 import com.hepai.mobile.engine.ModelAlignmentQuality
 import com.hepai.mobile.engine.ModelAlignmentResult
 import com.hepai.mobile.engine.ModelAlignmentState
@@ -45,20 +47,27 @@ import com.hepai.mobile.ui.lumo.HepaiLumoTheme
 import com.hepai.mobile.ui.lumo.components.Button as LumoButton
 import com.hepai.mobile.ui.lumo.components.ButtonVariant as LumoButtonVariant
 import com.hepai.mobile.ui.lumo.components.Chip as LumoChip
+import com.hepai.mobile.ui.lumo.components.RangeSlider as LumoRangeSlider
+import com.hepai.mobile.ui.lumo.components.Slider as LumoSlider
 import com.hepai.mobile.ui.lumo.components.Text as LumoText
 import com.hepai.mobile.ui.lumo.components.card.Card as LumoCard
 import com.hepai.mobile.ui.lumo.components.progressindicators.LinearProgressIndicator as LumoLinearProgressIndicator
 import com.hepai.mobile.ui.theme.HepaiColors
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AlignmentParameterSheet(
   fps: Int,
   mirror: String,
+  timingMode: AlignmentTimingMode,
+  timingPolicy: AlignmentTimingPolicy,
   ranges: AlignRanges,
   onFpsChange: (Int) -> Unit,
   onMirrorChange: (String) -> Unit,
+  onTimingModeChange: (AlignmentTimingMode) -> Unit,
+  onTimingPolicyChange: (AlignmentTimingPolicy) -> Unit,
   onDismiss: () -> Unit,
   onStart: () -> Unit,
 ) {
@@ -92,6 +101,37 @@ internal fun AlignmentParameterSheet(
       SheetEyebrow(stringResource(R.string.align_params_title))
       Spacer(Modifier.height(16.dp))
 
+      ParameterLabel(stringResource(R.string.align_timing_mode))
+      Spacer(Modifier.height(8.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OptionPill(
+          label = stringResource(R.string.align_timing_smooth),
+          selected = timingMode == AlignmentTimingMode.Smooth,
+          modifier = Modifier.weight(1f),
+          onClick = { onTimingModeChange(AlignmentTimingMode.Smooth) },
+        )
+        OptionPill(
+          label = stringResource(R.string.align_timing_precise),
+          selected = timingMode == AlignmentTimingMode.Precise,
+          modifier = Modifier.weight(1f),
+          onClick = { onTimingModeChange(AlignmentTimingMode.Precise) },
+        )
+      }
+      Spacer(Modifier.height(6.dp))
+      Text(
+        text = stringResource(
+          if (timingMode == AlignmentTimingMode.Smooth) R.string.align_timing_smooth_hint
+          else R.string.align_timing_precise_hint
+        ),
+        color = HepaiColors.Muted,
+        fontSize = 10.5.sp,
+        lineHeight = 16.sp,
+      )
+
+      Spacer(Modifier.height(18.dp))
       ParameterLabel(stringResource(R.string.align_params_fps))
       Spacer(Modifier.height(8.dp))
       Row(
@@ -125,6 +165,12 @@ internal fun AlignmentParameterSheet(
         }
       }
 
+      Spacer(Modifier.height(18.dp))
+      TimingPolicyControls(
+        mode = timingMode,
+        policy = timingPolicy,
+        onPolicyChange = onTimingPolicyChange,
+      )
       Spacer(Modifier.height(18.dp))
       ParameterLabel(stringResource(R.string.align_params_ranges))
       Spacer(Modifier.height(6.dp))
@@ -169,6 +215,100 @@ internal fun AlignmentParameterSheet(
     }
   }
 }
+
+@Composable
+private fun TimingPolicyControls(
+  mode: AlignmentTimingMode,
+  policy: AlignmentTimingPolicy,
+  onPolicyChange: (AlignmentTimingPolicy) -> Unit,
+) {
+  val smooth = mode == AlignmentTimingMode.Smooth
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    ParameterLabel(stringResource(R.string.align_timing_range))
+    Spacer(Modifier.weight(1f))
+    Text(
+      text =
+        stringResource(
+          R.string.align_timing_range_value,
+          (policy.minRate * 100).roundToInt(),
+          (policy.maxRate * 100).roundToInt(),
+        ),
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      fontSize = 11.5.sp,
+      fontFamily = FontFamily.Monospace,
+    )
+  }
+  LumoRangeSlider(
+    value = policy.minRate.toFloat()..policy.maxRate.toFloat(),
+    onValueChange = { range ->
+      onPolicyChange(
+        policy.copy(
+          minRate = roundPolicyValue(range.start.coerceIn(0.1f, 1f)),
+          maxRate = roundPolicyValue(range.endInclusive.coerceIn(1f, 3f)),
+        )
+      )
+    },
+    valueRange = 0.1f..3f,
+    enabled = smooth,
+    modifier = Modifier.fillMaxWidth(),
+  )
+  Text(
+    text = stringResource(R.string.align_timing_range_hint),
+    color = HepaiColors.Faint,
+    fontSize = 10.5.sp,
+    lineHeight = 16.sp,
+  )
+
+  Spacer(Modifier.height(12.dp))
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    ParameterLabel(stringResource(R.string.align_timing_change))
+    Spacer(Modifier.weight(1f))
+    Text(
+      text =
+        stringResource(
+          R.string.align_timing_change_value,
+          String.format(Locale.US, "%.2f", policy.maxRateChange),
+        ),
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      fontSize = 11.5.sp,
+      fontFamily = FontFamily.Monospace,
+    )
+  }
+  LumoSlider(
+    value = policy.maxRateChange.toFloat(),
+    onValueChange = { value ->
+      onPolicyChange(
+        policy.copy(maxRateChange = roundPolicyValue(value.coerceIn(0.1f, 2f)))
+      )
+    },
+    valueRange = 0.1f..2f,
+    enabled = smooth,
+    modifier = Modifier.fillMaxWidth(),
+  )
+  Text(
+    text = stringResource(R.string.align_timing_change_hint),
+    color = HepaiColors.Faint,
+    fontSize = 10.5.sp,
+    lineHeight = 16.sp,
+  )
+
+  Spacer(Modifier.height(4.dp))
+  LumoButton(
+    text = stringResource(R.string.align_timing_restore),
+    variant = LumoButtonVariant.PrimaryGhost,
+    enabled = smooth && policy != AlignmentTimingPolicy.Default,
+    onClick = { onPolicyChange(AlignmentTimingPolicy.Default) },
+  )
+}
+
+private fun roundPolicyValue(value: Float): Double =
+  ((value * 100f).roundToInt() / 100.0).coerceIn(0.1, 3.0)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -314,9 +454,58 @@ private fun ModelAlignmentResultContent(
         formatPreciseTime(result.practiceEndMs),
       )
     )
+    ResultLine(
+      stringResource(
+        R.string.align_result_mode,
+        stringResource(
+          if (result.timingMode == AlignmentTimingMode.Smooth) R.string.align_timing_smooth
+          else R.string.align_timing_precise
+        ),
+      )
+    )
+    val timing = result.timing
+    if (result.timingMode == AlignmentTimingMode.Smooth && timing != null) {
+      ResultLine(
+        stringResource(
+          R.string.align_result_timing_policy,
+          (result.timingPolicy.minRate * 100).roundToInt(),
+          (result.timingPolicy.maxRate * 100).roundToInt(),
+          String.format(Locale.US, "%.2f", result.timingPolicy.maxRateChange),
+        )
+      )
+      ResultLine(
+        stringResource(
+          R.string.align_result_timing_summary,
+          String.format(Locale.US, "%.2f", timing.averageRate),
+          String.format(Locale.US, "%.2f", timing.minSpeed),
+          String.format(Locale.US, "%.2f", timing.maxSpeed),
+        )
+      )
+      val limitsText =
+        if (timing.issues.isEmpty()) {
+          stringResource(R.string.align_result_no_speed_limits)
+        } else {
+          stringResource(R.string.align_result_speed_limited_segments, timing.issues.size)
+        }
+      ResultLine(
+        stringResource(
+          R.string.align_result_timing_offset,
+          String.format(Locale.US, "%.3f", timing.maxOffsetSeconds),
+          limitsText,
+        )
+      )
+      if (timing.fallback) {
+        Text(
+          text = stringResource(R.string.align_result_fallback),
+          color = HepaiColors.Practice,
+          fontSize = 12.sp,
+          lineHeight = 18.sp,
+        )
+      }
+    }
     Spacer(Modifier.height(4.dp))
     Text(
-      text = stringResource(R.string.align_result_note),
+      text = stringResource(R.string.align_result_preview_note),
       color = HepaiColors.Faint,
       fontSize = 10.5.sp,
       lineHeight = 16.sp,
@@ -326,12 +515,26 @@ private fun ModelAlignmentResultContent(
       result.mappingReferenceSeconds.size == result.mappingPracticeSeconds.size
     ) {
       Spacer(Modifier.height(18.dp))
-      Text(
-        text = stringResource(R.string.align_result_mapping_title),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.Medium,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = stringResource(R.string.align_result_mapping_title),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.Medium,
+        )
+        if (result.timingMode == AlignmentTimingMode.Smooth) {
+          Spacer(Modifier.weight(1f))
+          CurveLegend(color = HepaiColors.Accent, text = stringResource(R.string.align_curve_smooth))
+          Spacer(Modifier.width(10.dp))
+          CurveLegend(
+            color = Color.White.copy(alpha = 0.28f),
+            text = stringResource(R.string.align_curve_raw),
+          )
+        }
+      }
       Spacer(Modifier.height(8.dp))
       LumoCard(
         modifier = Modifier.fillMaxWidth(),
@@ -407,45 +610,66 @@ private fun MappingCurve(
     val top = 4.dp.toPx()
     val bottom = size.height - 4.dp.toPx()
     val lineColor = Color.White.copy(alpha = 0.14f)
-    drawLine(lineColor, Offset(left, bottom), Offset(right, top), 1.dp.toPx())
     drawLine(lineColor, Offset(left, bottom), Offset(right, bottom), 1.dp.toPx())
     drawLine(lineColor, Offset(left, top), Offset(left, bottom), 1.dp.toPx())
 
-    val path = Path()
-    var started = false
-    val count =
-      minOf(result.mappingReferenceSeconds.size, result.mappingPracticeSeconds.size)
-    for (index in 0 until count) {
-      val x =
-        (((result.mappingReferenceSeconds[index] - referenceStart) * 1000.0) /
-          referenceSpan)
-          .coerceIn(0.0, 1.0)
-          .toFloat()
-      val y =
-        (1.0 -
-            (((result.mappingPracticeSeconds[index] - practiceStart) * 1000.0) /
-              practiceSpan)
-              .coerceIn(0.0, 1.0))
-          .toFloat()
-      val point =
-        Offset(
-          x = left + x * (right - left),
-          y = top + y * (bottom - top),
+    fun mappingPath(reference: List<Double>, practice: List<Double>): Path? {
+      val count = minOf(reference.size, practice.size)
+      if (count < 2) return null
+      val path = Path()
+      for (index in 0 until count) {
+        val x =
+          (((reference[index] - referenceStart) * 1000.0) / referenceSpan)
+            .coerceIn(0.0, 1.0)
+            .toFloat()
+        val y =
+          (1.0 -
+              (((practice[index] - practiceStart) * 1000.0) / practiceSpan)
+                .coerceIn(0.0, 1.0))
+            .toFloat()
+        val point =
+          Offset(
+            x = left + x * (right - left),
+            y = top + y * (bottom - top),
+          )
+        if (index == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
+      }
+      return path
+    }
+    if (result.timingMode == AlignmentTimingMode.Smooth) {
+      mappingPath(result.rawMappingReferenceSeconds, result.rawMappingPracticeSeconds)?.let { raw ->
+        drawPath(
+          path = raw,
+          color = Color.White.copy(alpha = 0.28f),
+          style = Stroke(width = 1.2.dp.toPx()),
         )
-      if (!started) {
-        path.moveTo(point.x, point.y)
-        started = true
-      } else {
-        path.lineTo(point.x, point.y)
       }
     }
-    if (started) {
+    mappingPath(result.mappingReferenceSeconds, result.mappingPracticeSeconds)?.let { path ->
       drawPath(
         path = path,
         color = HepaiColors.Accent,
         style = Stroke(width = 2.dp.toPx()),
       )
     }
+  }
+}
+
+@Composable
+private fun CurveLegend(color: Color, text: String) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Box(
+      modifier =
+        Modifier.width(12.dp)
+          .height(2.dp)
+          .background(color, RoundedCornerShape(1.dp))
+    )
+    Spacer(Modifier.width(4.dp))
+    LumoText(
+      text = text,
+      color = HepaiColors.Faint,
+      style = HepaiLumoTheme.typography.label2,
+    )
   }
 }
 

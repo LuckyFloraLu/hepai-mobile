@@ -1,6 +1,6 @@
 # hepai-mobile
 
-合拍 Android 移动端。当前已经打通**首页 → 系统选片 → 对齐工作台（可缩放的共同时间线 + 音频辅助轴 + 共同播放头）→ 模型对齐任务（参数 / 进度 / 取消 / 结果）**的完整链路，并使用**MediaPipe 姿态推理 + JNI C++ 数学核心**在设备上执行模型对齐。页面正在用 [Lumo UI](docs/lumo-ui.md) 的组件体系改造。
+合拍 Android 移动端。当前已经打通**首页 → 系统选片 → 对齐工作台（可缩放的共同时间线 + 音频辅助轴 + 共同播放头）→ 模型对齐任务（参数 / 进度 / 取消 / 结果）**的完整链路，并使用**MediaPipe 姿态推理 + JNI C++ 数学核心**在设备上执行模型对齐。页面正在用 [Lumo UI](docs/lumo-ui.md) 的组件体系改造，模型对齐已经接入桌面同款 HiGHS「流畅优先」时间映射（计算 + 结果层）。
 
 - 产品原型：`../hepai/artifacts/prototypes/mobile-interaction/index.html`
 - 包名：`com.hepai.mobile`
@@ -52,13 +52,16 @@
 ### 模型对齐
 
 - `AlignmentEngine` 已经从测试链路接到界面上：
-  - 参数：采样率 `5 / 10 / 15 fps`，镜像 `自动 / 同侧 / 镜像`；默认 `10 fps`、`自动`。
-  - 参数抽屉显示当前分析区间和「只执行模型对齐，尚未接入 HiGHS 平滑」的说明。
+  - 参数：采样率 `5 / 10 / 15 fps`，镜像 `自动 / 同侧 / 镜像`，对齐模式 `流畅优先 / 精确对齐`（默认流畅优先）；默认 `10 fps`、`自动`。
+  - 流畅优先的速度范围默认 `80%–120%` 平均速度、速度变化上限默认 `0.5/s`，两个参数都在参数抽屉里用 Lumo RangeSlider / Slider 可调；精确对齐使用原始模型映射，不限制局部速度。
+  - 参数抽屉显示当前分析区间；已有模型结果时只改对齐模式或速度参数，会复用原始模型结果，仅重算 timing，不重新抽姿态。
   - 点击「开始对齐」后暂停预览，在 `HepaiViewModel` 中启动可取消的任务；进度抽屉显示当前阶段和百分比，可取消。
-  - 完成后弹出结果：自动 / 指定镜像判定、匹配代价、两段检测率、耗时、分析区间、提示以及「参考 → 原片时间映射」曲线（Lumo Card 容器）。
-  - 模型结果保存在 ViewModel，旋转不丢；更换素材时重置。当前结果**只展示映射，尚未回写到预览 / 时间线**。
+  - 完成后弹出结果：对齐模式、镜像判定、匹配代价、两段检测率、耗时、分析区间、提示，以及「参考 → 原片时间映射」曲线（Lumo Card 容器）。
+  - 流畅结果额外显示所选速度策略、平均速度、局部速度上下限、最大偏移、受限段数量、fallback 提示；曲线叠加原始映射（灰）与平滑映射（亮色）。
+  - 模型结果保存在 ViewModel，旋转不丢；更换素材或区间时重置。结果**目前仍只用于展示，尚未回写到预览 / 时间线**。
 - **引擎能力**：
-  - C++ 数学核心：桌面 `hepai` 的 `types / pose / alignment` 切片通过 NDK + CMake 编译，JNI 入口是 `NativeAligner.align`；输出原始 `mapping / cost / mirrored / quality / warnings`，尚未接入 HiGHS 平滑。
+  - C++ 数学核心：桌面 `hepai` 的 `types / pose / alignment / mapping / timing` 切片通过 NDK + CMake 编译；`NativeAligner.align` 输出原始 `mapping / cost / mirrored / quality / warnings`，`NativeAligner.smoothTiming` 用 HiGHS 1.12.0 计算 `smooth-v1` 平滑映射与速度统计。
+  - JNI 平滑请求包含原始映射、素材时长、原片选区和速度策略；实现与桌面 `/timing` 相同的 `prepare_timing` / `alignment_map` 流程。3 个 ABI 都已编译 HiGHS 静态库；模拟器运行验证的是 `arm64-v8a`。
   - 姿态推理：Media3 `FrameExtractor` 在 `5/10/15 fps` 网格抽帧，交给 MediaPipe Tasks Vision 1.4.0 的 PoseLandmarker（CPU / VIDEO，33 landmarks）。
   - `PoseExtractor` 把缺帧写成 33 组空点；姿态推理放在独立单线程，`FrameExtractor` 的构造 / 取帧 / 关闭始终在主线程。
   - 模拟器实测：3 秒 × 2 段、10fps、自动镜像时 UI 约 18 秒（冷） / 9.9 秒（热），匹配代价 1.590、自动判断为同侧、检测率参考 77% / 原片 93%；20 秒 × 2 段、10fps、自动镜像时约 107 秒，匹配代价 1.630、检测率参考 98% / 原片 99%。
@@ -66,38 +69,39 @@
 
 ### 还没有做
 
-- 把模型对齐结果（原始映射）回写到预览和时间线；HiGHS「流畅优先」平滑；映射曲线 / 速度带的交互。
+- 把模型对齐结果（流畅 / 精确有效映射）回写到预览和时间线，并实现真正的变速率预览 / 音轨处理；目前结果只展示。
 - 多段替换、局部对齐和桌面端的高级对齐能力。
 - 成片编辑、配乐、对比、Media3 Transformer 预览与导出。
 - 项目列表持久化、自动保存、撤销 / 重做；把 Photo Picker 返回的素材复制进应用存储。
-- 真机性能与兼容性验证：MediaPipe 样本仍然较少，1080p / 4K 长视频需要真机测试；debug APK 约 106MB（3 个 ABI + 模型），发行时应使用 App Bundle 或拆 ABI。
+- 真机性能与兼容性验证：MediaPipe 样本仍然较少，1080p / 4K 长视频需要真机测试；debug APK 约 120MB（3 个 ABI + 模型 + HiGHS），发行时应使用 App Bundle 或拆 ABI。
 - 横屏 / 平板布局（当前只按手机竖屏设计）。
 - Lumo 的 ModalBottomSheet / TopBar 等其余组件还没有全面替换，当前仍使用 Material 3 弹层与自定义顶栏。
 
 ## 测试与验证
 
-- `./gradlew :app:testDebugUnitTest`：13 个纯逻辑测试全部通过。
+- `./gradlew :app:testDebugUnitTest`：15 个纯逻辑测试全部通过。
   - `AlignRangesTest`（5）：整段初始化、边界夹取、最短选区、极短视频、按角色更新。
   - `MediaFormattingTest`（4）：时间格式化、负数夹取、秒数格式、粗粒度时长。
   - `AudioAlignmentTest`（4）：偏移吸附 / 区间边界 / 音频重叠，以及共同时间线的视口和预览重叠窗口。
-- `./gradlew :app:connectedDebugAndroidTest`：3 个 instrumented 测试通过。
-  - `EnginePipelineTest`（2）：3 秒夹具端到端姿态 + 核心链路、桌面姿态序列核心一致性。
+  - `ModelTimingTest`（2）：流畅速度策略校验、精确模式从已有结果恢复原始映射。
+- `./gradlew :app:connectedDebugAndroidTest`：4 个 instrumented 测试通过。
+  - `EnginePipelineTest`（3）：3 秒夹具端到端姿态 + 核心链路、桌面姿态序列核心一致性、HiGHS 平滑映射与桌面 golden 一致性。
   - `AudioWaveformLoaderTest`（1）：真实波形解码和归一化。
 - `./gradlew :app:lintDebug`：通过（仍会有版本更新、InflateParams、Overdraw 等非阻断 warning）。
-- `./gradlew :app:assembleDebug`：debug APK 约 106MB，Kotlin 编译无 warning。
-- 模拟器上手工验证过：选片 → 对齐；小窗点击交换、拖动小窗；轨道横向滑动与刻度尺同步；点击 / 拖动刻度更新预览；缩放 Slider 1–4× 且保持播放头可见；播放时自动跟随；拖动原片音频使原片视频 / 音频一起移动且不改写选区；拖动选区把手；Lumo 参数 Chip；进度 / 取消；3 秒与 20 秒夹具完整跑完模型对齐并显示结果。
+- `./gradlew :app:assembleDebug`：debug APK 约 120MB，Kotlin 编译无 warning。
+- 模拟器上手工验证过：选片 → 对齐；小窗点击交换、拖动小窗；轨道横向滑动与刻度尺同步；点击 / 拖动刻度更新预览；缩放 Slider 1–4× 且保持播放头可见；播放时自动跟随；拖动原片音频使原片视频 / 音频一起移动且不改写选区；拖动选区把手；Lumo 参数 Chip；默认流畅、精确切换、速度范围 / 变化上限调整、恢复默认；只改 timing 的快速重应用；进度 / 取消；3 秒与 20 秒夹具完整跑完模型对齐并显示结果。
 
 当前机器没有连接 Android 真机；模拟器 `Medium_Phone_API_37.0` 在用。模拟器相册里有 20 秒测试视频，另有临时推入的 3 秒引擎夹具（只在模拟器里，没有打进 APK）。
 
 ## 截图
 
-| Lumo 对齐工作台（默认 2×） | 4× 缩放与刻度定位 | 音频偏移后共同时间线 |
+| Lumo 对齐工作台 | 流畅优先参数（默认 80%–120% / 0.5/s） | 精确对齐参数（速度控件禁用） |
 | --- | --- | --- |
-| ![对齐](artifacts/app-lumo-final-05-loaded.png) | ![缩放](artifacts/app-lumo-final-10-zoom4.png) | ![音频拖动](artifacts/app-lumo-final-11-audiodrag.png) |
+| ![对齐](artifacts/app-smooth-final-align.png) | ![流畅参数](artifacts/app-smooth-final-params.png) | ![精确参数](artifacts/app-smooth-final-precise-params.png) |
 
-| Lumo 参数 Chip | 对齐进度 | 对齐结果（Lumo 映射卡片） |
+| 流畅对齐结果（原始 / 平滑曲线叠加） | 4× 缩放与刻度定位 | 音频偏移后共同时间线 |
 | --- | --- | --- |
-| ![参数](artifacts/app-lumo-final-14-params.png) | ![进度](artifacts/app-lumo-final-15-progress.png) | ![结果](artifacts/app-lumo-final-17-result.png) |
+| ![流畅结果](artifacts/app-smooth-final-result.png) | ![缩放](artifacts/app-lumo-final-10-zoom4.png) | ![音频拖动](artifacts/app-lumo-final-11-audiodrag.png) |
 
 ## 快速开始
 
@@ -123,7 +127,7 @@ APK 在 `app/build/outputs/apk/debug/app-debug.apk`。
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-当前有 3 个 instrumented 测试，在 `Medium_Phone_API_37.0` 上通过。`gradle.properties` 已暂时关闭 configuration cache：Gradle 9.6 / AGP 9.5 在加入 externalNativeBuild / AndroidTest 后曾在保存任务图时卡住。
+当前有 4 个 instrumented 测试，在 `Medium_Phone_API_37.0` 上通过。`gradle.properties` 已暂时关闭 configuration cache：Gradle 9.6 / AGP 9.5 在加入 externalNativeBuild / AndroidTest 后曾在保存任务图时卡住。
 
 在本机模拟器上验证：
 
@@ -174,6 +178,7 @@ open -a "Android Studio" /Users/lishengxie/video-align/hepai-mobile
 | Lifecycle | 2.10.0（runtime-compose、viewmodel-compose、viewmodel-ktx） |
 | Media3 | 1.11.2（common / exoplayer / ui / inspector-frame；transformer 待接入） |
 | MediaPipe Tasks Vision | 1.4.0（CPU PoseLandmarker，模型 9MB） |
+| HiGHS | 1.12.0（MIT，预编译静态库；smooth 对齐） |
 | Lumo UI（Gradle 插件） | 1.2.5（代码生成，不打包进运行时） |
 | com.nomanr:composables | 1.1.0（Lumo Slider 运行时；Apache-2.0） |
 | AndroidX Test | runner 1.7.0 / ext-junit 1.3.0 |
@@ -189,6 +194,7 @@ open -a "Android Studio" /Users/lishengxie/video-align/hepai-mobile
 │   ├── AndroidManifest.xml
 │   ├── assets/models/pose_landmarker_full.task
 │   ├── cpp/                            # hepai 核心切片 + JNI（NDK CMake）
+│   │   └── third_party/highs/          # HiGHS 1.12.0 预编译库 / 头文件 / 许可
 │   ├── kotlin/com/hepai/mobile/
 │   │   ├── engine/                     # AlignmentEngine / PoseExtractor / NativeAligner / ModelAlignmentResult
 │   │   ├── media/                      # 素材元数据、缩略图条、音频波形、时间格式化
@@ -200,15 +206,17 @@ open -a "Android Studio" /Users/lishengxie/video-align/hepai-mobile
 ├── artifacts/                          # 模拟器截图与探测产物（本地、不提交）
 ├── docs/environment.md
 ├── docs/handoff.md
+├── docs/highs.md
 ├── docs/lumo-ui.md
 ├── docs/licenses/
 ├── gradle/libs.versions.toml
+├── scripts/build-highs-android.sh
 └── scripts/check-android-env.sh
 ```
 
 ## 下一步
 
-1. 模型结果回写：把原始映射接到预览 / 时间线；随后接入 HiGHS「流畅优先」平滑和映射曲线 / 速度带的交互。
+1. 模型结果回写：把有效映射（流畅 / 精确）接到预览 / 时间线，并实现变速率预览 / 音轨处理；之后补速度带 / 曲线交互。
 2. 引擎一致性 / 真机性能：继续评估 Android / 桌面姿态差异，做 1080p / 4K 长视频和真机性能测试。
 3. 项目状态与持久化：项目列表、自动保存、撤销 / 重做、素材复制到应用存储。
 4. 成片编辑 / 配乐 / 对比 / 导出：Media3 Transformer 接入。

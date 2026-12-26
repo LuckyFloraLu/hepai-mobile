@@ -11,8 +11,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hepai.mobile.engine.AlignmentEngine
+import com.hepai.mobile.engine.AlignmentTiming
+import com.hepai.mobile.engine.AlignmentTimingMode
+import com.hepai.mobile.engine.AlignmentTimingPolicy
+import com.hepai.mobile.engine.ModelAlignmentResult
 import com.hepai.mobile.engine.ModelAlignmentState
-import com.hepai.mobile.engine.parseModelAlignmentResult
+import com.hepai.mobile.engine.parseRawModelAlignmentResult
 import com.hepai.mobile.media.AudioWaveform
 import com.hepai.mobile.media.AudioWaveformLoader
 import com.hepai.mobile.media.MediaRole
@@ -72,6 +76,8 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   private var audioJob: Job? = null
   private var modelAlignmentJob: Job? = null
   private var modelAlignmentToken = 0
+  private var rawAlignmentKey: RawAlignmentKey? = null
+  private var rawAlignmentResult: ModelAlignmentResult? = null
   private val mainHandler = Handler(Looper.getMainLooper())
 
   fun openImportSheet() {
@@ -129,12 +135,14 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
         MediaRole.Practice -> draft.practice.asset?.durationMs ?: 0L
       }
     alignRanges = ranges.withRange(role, clampRange(startMs, endMs, durationMs))
+    resetModelAlignment()
   }
 
   fun resetRanges() {
     val ready = draft.ready ?: return
     alignRanges = AlignRanges.full(ready.reference.durationMs, ready.practice.durationMs)
     audioOffsetMs = 0L
+    resetModelAlignment()
   }
 
   /**
@@ -231,53 +239,96 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     resetModelAlignment()
   }
 
-  fun startModelAlignment(fps: Int, mirror: String) {
+  fun startModelAlignment(
+    fps: Int,
+    mirror: String,
+    timingMode: AlignmentTimingMode,
+    timingPolicy: AlignmentTimingPolicy,
+  ) {
     if (fps != 5 && fps != 10 && fps != 15) return
     if (mirror != "auto" && mirror != "no" && mirror != "yes") return
+    if (!timingPolicy.isValid()) return
     if (modelAlignmentState is ModelAlignmentState.Running) return
     val ready = draft.ready ?: return
     val ranges = alignRanges ?: return
 
+    val key =
+      RawAlignmentKey(
+        referenceUri = ready.reference.uri,
+        practiceUri = ready.practice.uri,
+        referenceStartMs = ranges.reference.startMs,
+        referenceEndMs = ranges.reference.endMs,
+        practiceStartMs = ranges.practice.startMs,
+        practiceEndMs = ranges.practice.endMs,
+        referenceDurationMs = ready.reference.durationMs,
+        practiceDurationMs = ready.practice.durationMs,
+        fps = fps,
+        mirror = mirror,
+      )
+    val cached = rawAlignmentKey == key && rawAlignmentResult != null
+
     modelAlignmentJob?.cancel()
     val token = ++modelAlignmentToken
-    modelAlignmentState = ModelAlignmentState.Running("准备分析", 0f)
+    modelAlignmentState =
+      ModelAlignmentState.Running(if (cached) "应用时序参数" else "准备分析", 0f)
     modelAlignmentJob =
       viewModelScope.launch {
         try {
-          val run =
-            AlignmentEngine.run(
-              context = getApplication(),
-              referenceUri = ready.reference.uri,
-              practiceUri = ready.practice.uri,
-              referenceStartMs = ranges.reference.startMs,
-              referenceEndMs = ranges.reference.endMs,
-              practiceStartMs = ranges.practice.startMs,
-              practiceEndMs = ranges.practice.endMs,
-              fps = fps,
-              mirror = mirror,
-              onProgress = { stage, fraction ->
-                mainHandler.post {
-                  if (token == modelAlignmentToken &&
-                    modelAlignmentState is ModelAlignmentState.Running
-                  ) {
-                    modelAlignmentState =
-                      ModelAlignmentState.Running(stage, fraction.coerceIn(0f, 1f))
-                  }
-                }
-              },
-            )
-          if (token == modelAlignmentToken) {
-            modelAlignmentState =
-              ModelAlignmentState.Completed(
-                parseModelAlignmentResult(
-                  run = run,
-                  mirrorMode = mirror,
+          val raw =
+            if (cached) {
+              rawAlignmentResult
+                ?: error("缺少可复用的模型结果")
+            } else {
+              val run =
+                AlignmentEngine.run(
+                  context = getApplication(),
+                  referenceUri = ready.reference.uri,
+                  practiceUri = ready.practice.uri,
                   referenceStartMs = ranges.reference.startMs,
                   referenceEndMs = ranges.reference.endMs,
                   practiceStartMs = ranges.practice.startMs,
                   practiceEndMs = ranges.practice.endMs,
+                  fps = fps,
+                  mirror = mirror,
+                  onProgress = { stage, fraction ->
+                    mainHandler.post {
+                      if (token == modelAlignmentToken &&
+                        modelAlignmentState is ModelAlignmentState.Running
+                      ) {
+                        modelAlignmentState =
+                          ModelAlignmentState.Running(stage, fraction.coerceIn(0f, 1f))
+                      }
+                    }
+                  },
                 )
-              )
+              if (token != modelAlignmentToken) return@launch
+              parseRawModelAlignmentResult(
+                run = run,
+                mirrorMode = mirror,
+                referenceStartMs = ranges.reference.startMs,
+                referenceEndMs = ranges.reference.endMs,
+                practiceStartMs = ranges.practice.startMs,
+                practiceEndMs = ranges.practice.endMs,
+                referenceDurationMs = ready.reference.durationMs,
+                practiceDurationMs = ready.practice.durationMs,
+              ).also { parsed ->
+                rawAlignmentKey = key
+                rawAlignmentResult = parsed
+              }
+            }
+          if (token != modelAlignmentToken) return@launch
+          mainHandler.post {
+            if (token == modelAlignmentToken &&
+              modelAlignmentState is ModelAlignmentState.Running
+            ) {
+              modelAlignmentState = ModelAlignmentState.Running("应用时序参数", 0.96f)
+            }
+          }
+          val result = withContext(Dispatchers.Default) {
+            AlignmentTiming.apply(raw, timingMode, timingPolicy)
+          }
+          if (token == modelAlignmentToken) {
+            modelAlignmentState = ModelAlignmentState.Completed(result)
           }
         } catch (cancelled: CancellationException) {
           if (token == modelAlignmentToken) {
@@ -307,6 +358,8 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     modelAlignmentToken++
     modelAlignmentJob?.cancel()
     modelAlignmentJob = null
+    rawAlignmentKey = null
+    rawAlignmentResult = null
     modelAlignmentState = ModelAlignmentState.Idle
   }
 
@@ -315,3 +368,16 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     super.onCleared()
   }
 }
+
+private data class RawAlignmentKey(
+  val referenceUri: Uri,
+  val practiceUri: Uri,
+  val referenceStartMs: Long,
+  val referenceEndMs: Long,
+  val practiceStartMs: Long,
+  val practiceEndMs: Long,
+  val referenceDurationMs: Long,
+  val practiceDurationMs: Long,
+  val fps: Int,
+  val mirror: String,
+)

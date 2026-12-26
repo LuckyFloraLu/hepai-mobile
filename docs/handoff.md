@@ -4,7 +4,7 @@
 
 ## 一句话现状
 
-合拍 Android 已打通**首页 → 系统选片 → 对齐工作台 → 模型对齐任务**的完整链路：对齐页有可缩放、可横向滑动的时间线、固定刻度定位、独立视频区间、真实音频辅助轴、可拖动小窗预览和共享播放头；`AlignmentEngine` 已接到「开始对齐」，带参数、进度、取消和结果抽屉。页面已接入 Lumo UI 的组件与主题（保留 Hepai 品牌色）。**模型映射回写预览 / 时间线、HiGHS 流畅平滑、项目持久化、成片编辑 / 导出**还没做。
+合拍 Android 已打通**首页 → 系统选片 → 对齐工作台 → 模型对齐任务**的完整链路：对齐页有可缩放、可横向滑动的时间线、固定刻度定位、独立视频区间、真实音频辅助轴、可拖动小窗预览和共享播放头；`AlignmentEngine` 已接到「开始对齐」，带参数、进度、取消和结果抽屉；模型对齐默认使用桌面同款 HiGHS「流畅优先」平滑，也可切到精确对齐。页面已接入 Lumo UI 的组件与主题（保留 Hepai 品牌色）。**模型映射回写预览 / 时间线、项目持久化、成片编辑 / 导出**还没做。
 
 ## 项目信息
 
@@ -13,7 +13,7 @@
 - 应用名：合拍
 - 桌面参考 / 旧工程：`/Users/lishengxie/video-align/hepai`（C++ core、桌面端、原型素材；不要修改旧 MotionCoach 源码）
 - 产品原型：`/Users/lishengxie/video-align/hepai/artifacts/prototypes/mobile-interaction/index.html`
-- 当前 Git 状态：`main` 上已有初始工程、Media3 预览、动作区间面板、「MediaPipe + C++ 核心」最小引擎（`56b063d`）、上一轮对齐工作台 / 模型对齐（`d814f47`）；本轮 Lumo UI 和可滑动时间线在最新提交中，最新 commit 以 `git log` 为准。
+- 当前 Git 状态：`main` 上已有初始工程、Media3 预览、动作区间面板、「MediaPipe + C++ 核心」最小引擎（`56b063d`）、上一轮对齐工作台 / 模型对齐（`d814f47`）；本轮 Lumo UI、可滑动时间线和 HiGHS 流畅对齐在最新提交中，最新 commit 以 `git log` 为准。
 - 测试素材：模拟器相册里有 20 秒测试视频（ID 23/24 等），另有临时推入的 `engine-reference.mp4` / `engine-practice.mp4`（3 秒，androidTest 夹具）；这些都**没有打进 APK**。
 
 ## 已完成
@@ -79,15 +79,19 @@
 
 ### 4. 模型对齐
 
-- `engine/ModelAlignmentResult.kt`：结果数据模型和 JSON 解析；`HepaiViewModel` 持有 `ModelAlignmentState`（`Idle / Running / Completed / Failed`）、任务 Job、运行 token、主线程 Handler。
+- `engine/ModelAlignmentResult.kt`：结果数据模型（含原始 / 有效 mapping、timing 模式 / 策略 / 统计）和 JSON 解析；`engine/ModelTiming.kt`：timing 模式 / 策略数据类、校验和 JNI 平滑包装；`HepaiViewModel` 持有 `ModelAlignmentState`（`Idle / Running / Completed / Failed`）、任务 Job、运行 token、主线程 Handler 和原始模型结果缓存。
 - 交互链路：
-  - 参数抽屉：采样率 5/10/15 fps、镜像 自动 / 同侧 / 镜像（Lumo Chip），显示分析区间和「尚未接入 HiGHS 平滑」说明；默认 10fps / 自动。
-  - 底部「开始对齐」或参数抽屉内「开始对齐」启动任务；开始前暂停预览；更换素材 / 更换对齐 owner 时取消并清空结果。
-  - 进度抽屉：阶段、百分比（Lumo LinearProgressIndicator）、取消；取消会取消协程并清理状态。
-  - 结果抽屉：镜像判定、匹配代价、检测率、耗时、分析区间、映射曲线（Lumo Card）、警告；关闭后回到空闲。旋转时结果保留。
-  - 结果**只展示原始映射，还没有回写到预览 / 时间线**；没有 HiGHS 平滑。
+  - 参数抽屉：采样率 5/10/15 fps、镜像 自动 / 同侧 / 镜像、对齐模式 `流畅优先 / 精确对齐`（默认流畅优先），均用 Lumo Chip；默认 10fps / 自动。
+  - 流畅优先下显示速度范围（Lumo RangeSlider，10%–300%，必须包含 100%，默认 80%–120%）和速度变化上限（Lumo Slider，0.1–2.0/s，默认 0.5/s）；精确对齐时两组控件禁用。另有「恢复默认」按钮，默认值时禁用但保留占位，避免抽屉高度跳动。
+  - 底部「开始对齐」或参数抽屉内「开始对齐」启动任务；开始前暂停预览；更换素材 / 更换对齐 owner / 改区间时取消并清空结果和原始结果缓存。
+  - 进度抽屉：阶段、百分比（Lumo LinearProgressIndicator）、取消；取消会取消协程并清理状态。命中原始结果缓存时跳过姿态提取，stage 显示「应用时序参数」。
+  - 结果抽屉：对齐模式、速度策略、平均 / 局部速度、最大偏移、受限段、fallback、镜像判定、匹配代价、检测率、耗时、分析区间、映射曲线（Lumo Card；流畅模式叠加原始映射灰线与平滑映射亮线）、警告；关闭后回到空闲。旋转时结果保留。
+  - 只改对齐模式或速度参数时，如果素材 / 区间 / fps / 镜像未变，复用上次原始模型结果，只重算 timing；改区间、素材、fps 或镜像会重新识别姿态。
+  - 结果**目前仍只用于展示，还没有回写到预览 / 时间线**；预览仍是原来的固定速率同步。
 - 引擎链路沿用 `56b063d` 的 `FrameExtractor → MediaPipe PoseLandmarker → JNI NativeAligner`：
-  - C++ 核心：`types / pose / alignment` 切片、JNI 入口 `Java_com_hepai_mobile_engine_NativeAligner_align`、NDK r30 / CMake / C++20；输出 `mapping / cost / mirrored / mirror_ratio / coarse_cost / quality / samples / fps / warnings`。
+  - C++ 核心：`types / pose / alignment / mapping / timing` 切片、NDK r30 / CMake / C++20；`NativeAligner.align` 输出原始 `mapping / cost / mirrored / mirror_ratio / coarse_cost / quality / samples / fps / warnings`。
+  - `NativeAligner.smoothTiming(requestJson)` 用 HiGHS 1.12.0 执行桌面同款 `smooth-v1`，输入原始 mapping、素材时长、原片选区、速度策略；返回平滑 mapping、average、min_speed、max_speed、max_offset、fallback、issues。Android 侧构造的文档与桌面 `/timing` 入口一致。
+  - HiGHS 1.12.0 预编译静态库 / 头文件 / 每 ABI `HConfig.h` 位于 `app/src/main/cpp/third_party/highs/`，`libhepai_core.so` 静态链接它并额外依赖系统 `libz.so`。重建脚本 `scripts/build-highs-android.sh`；三个 ABI 都编译通过，模拟器运行验证 arm64-v8a。许可为 MIT。
   - 姿态：MediaPipe Tasks Vision 1.4.0、CPU/VIDEO、33 landmarks、分析短边最多 1080、`5/10/15 fps` 网格。
   - 线程：`FrameExtractor` 构造 / 取帧 / 关闭都在 `Dispatchers.Main.immediate`；MediaPipe 推理在独立单线程；主线程只做轻量进度状态更新。
   - 失败时保留设置并显示错误，未做自动重试。
@@ -99,16 +103,17 @@
 
 ### 5. 测试、构建与 lint
 
-- JUnit 4.13.2，`app/src/test/kotlin/` 共 **13** 个纯逻辑测试：
+- JUnit 4.13.2，`app/src/test/kotlin/` 共 **15** 个纯逻辑测试：
   - `AlignRangesTest`（5）：整段初始化、边界夹取、0.5 秒最短选区、极短视频、按角色更新。
   - `MediaFormattingTest`（4）：时间格式化、负数夹取、秒数格式、粗粒度时长。
   - `AudioAlignmentTest`（4）：偏移吸附 / 区间边界 / 音频重叠，以及共同时间线视口 / 预览重叠窗口。
-- instrumented 测试共 **3** 个，在 `Medium_Phone_API_37.0` 上通过：
-  - `EnginePipelineTest`（2）：3 秒夹具端到端姿态 + 核心、桌面姿态序列核心一致性。
+  - `ModelTimingTest`（2）：速度策略校验、精确模式从已有结果恢复原始映射。
+- instrumented 测试共 **4** 个，在 `Medium_Phone_API_37.0` 上通过：
+  - `EnginePipelineTest`（3）：3 秒夹具端到端姿态 + 核心、桌面姿态序列核心一致性、HiGHS 平滑映射与桌面 golden 一致性。
   - `AudioWaveformLoaderTest`（1）：真实波形解码 / 归一化。
 - `./gradlew :app:lintDebug`：最终通过（只有非阻断 warning；Lumo 生成文件也一起过了 lint）。
-- `./gradlew :app:assembleDebug`：debug APK 约 106MB，Kotlin 编译无 warning。
-- 最终 Lumo / 可滚动时间线构建后，`testDebugUnitTest`、`assembleDebug`、`connectedDebugAndroidTest`、`lintDebug` 全部通过。
+- `./gradlew :app:assembleDebug`：debug APK 约 120MB，Kotlin 编译无 warning。
+- 最终 HiGHS / smooth 构建后，`testDebugUnitTest`、`assembleDebug`、`connectedDebugAndroidTest`、`lintDebug` 全部通过。
 - 在模拟器上手工验证过：
   - 选片 → 对齐；
   - 小窗点击交换、拖动小窗；
@@ -119,17 +124,21 @@
   - 拖动原片音频（含 4× 缩放）使原片视频 / 音频一起移动、选区把手不被改写；
   - 拖动选区把手；
   - 打开参数抽屉、Lumo Chip、进度 / 取消、结果抽屉；3 秒和 20 秒夹具都完整跑完；
+  - 默认流畅优先，速度范围 / 变化上限可调，恢复默认；精确 / 流畅切换；
+  - 结果中显示平均 / 局部速度、最大偏移、受限段、fallback，并叠加原始 / 平滑曲线；
+  - 只改模式或速度参数后再次开始，复用原始模型结果，仅重算 timing（3 秒夹具约几秒内出结果，不重跑姿态提取）；
   - `logcat` 未见 FATAL。
 - `connectedDebugAndroidTest` 会卸载 debug / test APK；每次跑完需要重装 debug 包。模拟器 AVD 仍在。
 
 ## 已验证
 
-- `./gradlew :app:assembleDebug`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:connectedDebugAndroidTest` 全部通过（13 个单元测试、3 个 instrumented 测试）。
+- `./gradlew :app:assembleDebug`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:connectedDebugAndroidTest` 全部通过（15 个单元测试、4 个 instrumented 测试）。
 - 模拟器手工测试覆盖见上一节。没有做 UI 自动化，也没有真机验证；横屏布局仍然很挤，未专门优化。
 
 当前本地截图（`artifacts/` 在 `.gitignore` 里，不提交）：
 
 - `artifacts/app-lumo-home-final.png`：Lumo 改造后的首页（主按钮 + 最近项目卡片）
+- `artifacts/app-smooth-final-align.png`：最终对齐页（3 秒夹具、流畅优先、默认 2×、两条音频轨）
 - `artifacts/app-lumo-final-05-loaded.png`：Lumo 对齐工作台，默认 2×，固定刻度条、缩放 Slider、两条音频轨
 - `artifacts/app-lumo-final-06-swiped.png`：轨道横向滑动到 6–14s，刻度尺同步
 - `artifacts/app-lumo-final-10-zoom4.png`：4× 缩放并保持播放头在可视区
@@ -138,6 +147,11 @@
 - `artifacts/app-lumo-final-14-params.png`：Lumo 参数 Chip
 - `artifacts/app-lumo-final-15-progress.png`：Lumo 进度条
 - `artifacts/app-lumo-final-17-result.png`：20 秒夹具的模型对齐结果（cost 1.630、98% / 99%、Lumo 映射卡片）
+- `artifacts/app-smooth-final-params.png`：最终流畅参数抽屉（默认流畅优先、模式提示、速度双 Slider、默认值下禁用的恢复默认）
+- `artifacts/app-smooth-final-precise-params.png`：最终精确对齐参数（速度控件禁用）
+- `artifacts/app-smooth-final-result.png`：最终 3 秒夹具流畅结果（cost 1.552、93% / 77%、原始与平滑曲线叠加）
+- `artifacts/app-smooth-13-adjusted-result.png`：3 秒夹具在 80%–148% / 0.93/s 策略下的流畅结果
+- `artifacts/app-smooth-08-precise-result.png`：精确对齐结果（仅原始映射）
 - 之前：`artifacts/app-align-final-02-align.png`、`app-align-new-18-result.png` 等旧版对齐页截图。
 
 ## 关键实现说明与踩过的坑
@@ -166,6 +180,14 @@
 - **引擎测试完成后 Gradle 会卸载 app**：手工验收前需要重装 APK 并重新选片；本轮临时 3 秒夹具仍在模拟器相册。
 - **Android / 桌面端姿态推理存在差异**（见上）；不要把端到端不一致误判成核心或 JNI 问题。
 
+- **流畅 / 精确是「计算 + 结果」，别再改写预览**：`AlignmentTiming.apply` 在原始 mapping 上计算当前显示 mapping；`ModelAlignmentResult.rawMapping*` 永远保留原始模型结果，`mapping*` 才是当前模式的有效结果。ViewModel 的原始结果缓存命中时只重算 timing，不重新抽姿态；改区间通过 `updateRange` / `resetRanges` 清空缓存，改素材同样清空。切模式 / 调速度参数后需要再按一次「开始对齐」才会应用并显示结果。
+- **精确对齐直接沿用原始模型 mapping**：不调用 HiGHS，不把 practice 选区首尾写进 mapping。流畅对齐按桌面 `prepare_timing` 语义，把原片选区的两端作为固定端点并施加速度约束；因此同一个 3 秒夹具在流畅模式下可能得到较大的 `max_offset`，这是端点 / 速度约束的结果。若要改成精确模式也强制端点，需要和桌面行为一起再定。
+- **HiGHS 是预编译库，不要在日常构建里重新生成**：`third_party/highs/lib/<abi>/libhighs.a` 来自 HiGHS 1.12.0；每个 ABI 的 `HConfig.h` 不同（x86_64 启用 `HIGHS_HAVE_MM_PAUSE`），不要共用。重建用 `scripts/build-highs-android.sh`（`HIGHS_SRC` 指向 1.12.0 源码），构建参数必须保持 `ANDROID_STL=c++_static`，否则和 App 的 native STL 不匹配。源码包 SHA-256 和许可见 `third_party/highs/README.md`。
+- **HiGHS 带 ZLIB 支持**：静态库会引用 `libz.so`，`app/src/main/cpp/CMakeLists.txt` 已链接；如果以后用 `-DZLIB=OFF` 重新构建，要同时更新这里和文档。三个 ABI 都能编译，但运行时只在 arm64 模拟器验证过。
+- **平滑调用在主线程之外**：`smoothTiming` 的内部流程是 `prepare_timing` → `alignment_map`，ViewModel 用 `Dispatchers.Default` 调用。当前 20 秒形规模的 201 点合成 LP 在 arm64 模拟器约几毫秒；JNI 异常沿现有 `IllegalStateException` 通道回传，保存 raw 结果后再显示错误。
+- **UI 的稳定性约定**：对齐模式切换时保留两组禁用速度 Slider，避免抽屉高度跳动；「恢复默认」按钮用 `enabled` 表示是否可用，不要直接删除控件，否则 Sheet 会重新测高、滑杆会移动。`恢复默认` 只在流畅且策略不是默认值时可用。
+- **结果曲线轴以选区归一化**：`MappingCurve` 的 x/y 分别用参考 / 原片选区；`max_offset` 也是相对原始映射的数值。结果里显示原始线与平滑线的图例仅平滑模式有，精确模式只画当前（原始）映射。
+
 ## 用户当前偏好与约束
 
 - 环境安装由用户手动控制；涉及系统级安装 / 卸载先问，不要默认自行装软件。
@@ -176,12 +198,13 @@
 - **预览要求**：只保留一个悬浮在主画面上的小窗；点击小窗交换两个视频的展示顺序；小窗可拖动；预览不显示「原片 / 参考」文字标签。之前「全屏半透明 35–50%、叠加 / 画中画切换」的要求已被覆盖，不要再加回。
 - **选区要求**：参考 / 原片各自独立起止点；音频轴只改变原片的共同时间偏移，不自动改选区；不要再做旧的「取起点 / 取终点」。
 - 音频产品边界：参考音频固定；原片音频整体偏移；0.05s 步进、接近 0 吸附；不拉伸 / 变速；只辅助选择视频区间。自动对齐只用视频动作，不用音频做模型对齐。
-- 模型对齐入口：默认 10 fps、自动镜像；可改 5/10/15、同侧/自动/镜像；结果只展示，回写 / 平滑是下一步。用户之前确认先跑通引擎再改对齐页，这两步都完成了。
+- 模型对齐入口：默认 10 fps、自动镜像；可改 5/10/15、同侧/自动/镜像；流畅优先（HiGHS）已接入计算 + 结果层，回写 / 变速率预览是下一步。
+- **流畅对齐确认（本轮）**：默认模式为流畅优先；速度范围、速度变化上限开放可调；当前先把「计算 + 结果」接完整，预览回写 / 变速播放第二阶段再做。结果只用于展示，不要把它显示成已应用到预览。
 - 交付习惯：涉及长期任务时先有最小可验证链路，再扩 UI；新增环境 / 系统级变动前先确认；文档、测试和提交保持同步。
 
 ## 下一步建议
 
-1. **模型结果回写预览 / 时间线**：把原始映射 `mapping.reference/practice` 接入预览同步和时间映射曲线；之后再升级成 HiGHS「流畅优先」平滑。
+1. **模型结果回写预览 / 时间线**：把当前有效映射（流畅或精确）接入预览同步，按映射实现变速率播放与音轨处理；之后补速度带 / 映射曲线的交互。目前结果只展示，预览仍是固定速率。
 2. **真机与引擎一致性**：在真机上测 1080p / 4K、长时间素材；继续评估 MediaPipe 颜色 / 版本差异；确认是否需要统一解码路径。
 3. **项目状态与持久化**：项目列表、自动保存、撤销 / 重做、把素材复制进应用存储；现在模型结果、区间、波形和视频都只在内存 / 单次流程里。
 4. **成片编辑 / 配乐 / 对比 / 导出**：Media3 Transformer、音频混音、导出规格。
@@ -202,8 +225,11 @@ cd /Users/lishengxie/video-align/hepai-mobile
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:lintDebug
 
-# 引擎 / 波形 instrumented 测试（会卸载 app）
+# 引擎 / 波形 / HiGHS smooth instrumented 测试（会卸载 app）
 ./gradlew :app:connectedDebugAndroidTest
+
+# 重建预编译 HiGHS（NDK / CMake；可选，产物已提交）
+HIGHS_SRC=/path/to/HiGHS-1.12.0 ./scripts/build-highs-android.sh
 
 # Lumo 组件生成（根工程任务）
 ./gradlew lumo --plugin-help --no-configuration-cache
@@ -222,7 +248,9 @@ adb -s emulator-5554 emu kill
 - `README.md`：当前概览、已实现功能、测试和截图
 - `docs/environment.md`：环境安装步骤与手工复现
 - `docs/lumo-ui.md`：Lumo UI 集成、生成命令、定制和许可说明
-- `docs/licenses/`：Lumo UI / composables 的 Apache-2.0 许可与 notice
+- `docs/highs.md`：HiGHS smooth 对齐的接入说明、JNI 请求 / 返回和结果策略
+- `docs/licenses/`：Lumo UI / composables / HiGHS 的许可与 notice
+- `scripts/build-highs-android.sh`：HiGHS 1.12.0 三 ABI 重建脚本
 - `lumo.properties`：Lumo UI 生成配置
 - `app/src/main/kotlin/com/hepai/mobile/ui/lumo/`：Lumo 生成的 Theme / 组件源码（已做品牌色与本项目适配）
 - `app/src/main/kotlin/com/hepai/mobile/HepaiApp.kt`：页面切换、Photo Picker launcher、对齐状态回调
@@ -238,7 +266,9 @@ adb -s emulator-5554 emu kill
 - `app/src/main/kotlin/com/hepai/mobile/ui/theme/Theme.kt`：Hepai 品牌色 + Lumo / Material 3 主题嵌套
 - `app/src/main/kotlin/com/hepai/mobile/media/AudioWaveformLoader.kt`：真实音频波形解码
 - `app/src/main/kotlin/com/hepai/mobile/media/VideoFrameStripLoader.kt` / `VideoMetadataLoader.kt` / `BitmapRotation.kt`：缩略图、元数据、旋转
-- `app/src/main/kotlin/com/hepai/mobile/engine/`：`AlignmentEngine`、`PoseExtractor`、`NativeAligner`、`PoseSequenceData`、`ModelAlignmentResult`
+- `app/src/main/kotlin/com/hepai/mobile/engine/`：`AlignmentEngine`、`PoseExtractor`、`NativeAligner`、`PoseSequenceData`、`ModelAlignmentResult`、`ModelTiming`
+- `app/src/main/cpp/core/mapping.cpp` / `timing.cpp`：桌面平滑与映射代码（未改逻辑）
+- `app/src/main/cpp/third_party/highs/`：HiGHS 1.12.0 头文件、每 ABI 生成头文件、静态库和 MIT 许可
 - `app/src/main/kotlin/com/hepai/mobile/ui/import/ImportSheet.kt`：选片抽屉（Lumo Card / Button / IconButton / Progress）
 - `app/src/main/kotlin/com/hepai/mobile/ui/home/HomeScreen.kt`：首页（Lumo Button / Card）
 - `app/src/main/cpp/`：核心切片、JNI、CMake、来源与许可

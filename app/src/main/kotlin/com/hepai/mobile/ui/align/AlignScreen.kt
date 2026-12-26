@@ -61,6 +61,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.hepai.mobile.R
+import com.hepai.mobile.engine.AlignmentTimingMode
+import com.hepai.mobile.engine.AlignmentTimingPolicy
 import com.hepai.mobile.engine.ModelAlignmentState
 import com.hepai.mobile.media.AudioWaveform
 import com.hepai.mobile.media.MediaRole
@@ -100,7 +102,8 @@ fun AlignScreen(
   onResetRanges: () -> Unit,
   onBack: () -> Unit,
   onChangeMedia: () -> Unit,
-  onStartModelAlignment: (Int, String) -> Unit,
+  onStartModelAlignment:
+    (Int, String, AlignmentTimingMode, AlignmentTimingPolicy) -> Unit,
   onCancelModelAlignment: () -> Unit,
   onDismissModelAlignment: () -> Unit,
   modifier: Modifier = Modifier,
@@ -120,6 +123,12 @@ fun AlignScreen(
   var showAlignmentParams by rememberSaveable { mutableStateOf(false) }
   var alignFps by rememberSaveable { mutableStateOf(DEFAULT_ALIGN_FPS) }
   var alignMirror by rememberSaveable { mutableStateOf(DEFAULT_ALIGN_MIRROR) }
+  var alignTimingMode by rememberSaveable { mutableStateOf(AlignmentTimingMode.Smooth) }
+  var alignMinRate by rememberSaveable { mutableStateOf(AlignmentTimingPolicy.DEFAULT_MIN_RATE.toFloat()) }
+  var alignMaxRate by rememberSaveable { mutableStateOf(AlignmentTimingPolicy.DEFAULT_MAX_RATE.toFloat()) }
+  var alignMaxRateChange by rememberSaveable {
+    mutableStateOf(AlignmentTimingPolicy.DEFAULT_MAX_RATE_CHANGE.toFloat())
+  }
 
   val timeline = commonTimeline(audioOffsetMs, reference.durationMs, practice.durationMs)
   val playbackEnabled =
@@ -202,10 +211,16 @@ fun AlignScreen(
     if (isPlaying.value) pauseBoth()
     onResetAudioOffset()
   }
+  val timingPolicy =
+    AlignmentTimingPolicy(
+      minRate = (alignMinRate * 100f).roundToInt() / 100.0,
+      maxRate = (alignMaxRate * 100f).roundToInt() / 100.0,
+      maxRateChange = (alignMaxRateChange * 100f).roundToInt() / 100.0,
+    )
   val startAlignment: () -> Unit = {
     if (isPlaying.value) pauseBoth()
     showAlignmentParams = false
-    onStartModelAlignment(alignFps, alignMirror)
+    onStartModelAlignment(alignFps, alignMirror, alignTimingMode, timingPolicy)
   }
 
   LaunchedEffect(practicePlayer, referencePlayer) {
@@ -314,7 +329,13 @@ fun AlignScreen(
         else -> R.string.align_params_mirror_auto
       }
     )
-  val alignmentCaption = stringResource(R.string.align_start_caption, alignFps, mirrorLabel)
+  val timingModeLabel =
+    stringResource(
+      if (alignTimingMode == AlignmentTimingMode.Smooth) R.string.align_timing_smooth
+      else R.string.align_timing_precise
+    )
+  val alignmentCaption =
+    stringResource(R.string.align_start_caption, timingModeLabel, alignFps, mirrorLabel)
   val alignmentRunning = modelAlignmentState is ModelAlignmentState.Running
 
   Column(modifier = modifier.fillMaxSize().background(Color.Black)) {
@@ -377,9 +398,17 @@ fun AlignScreen(
     AlignmentParameterSheet(
       fps = alignFps,
       mirror = alignMirror,
+      timingMode = alignTimingMode,
+      timingPolicy = timingPolicy,
       ranges = ranges,
       onFpsChange = { alignFps = it },
       onMirrorChange = { alignMirror = it },
+      onTimingModeChange = { alignTimingMode = it },
+      onTimingPolicyChange = { policy ->
+        alignMinRate = policy.minRate.toFloat()
+        alignMaxRate = policy.maxRate.toFloat()
+        alignMaxRateChange = policy.maxRateChange.toFloat()
+      },
       onDismiss = { showAlignmentParams = false },
       onStart = startAlignment,
     )

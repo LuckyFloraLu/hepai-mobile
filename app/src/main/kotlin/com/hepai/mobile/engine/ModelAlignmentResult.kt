@@ -17,8 +17,13 @@ data class ModelAlignmentResult(
   val fps: Int,
   val referenceQuality: ModelAlignmentQuality,
   val practiceQuality: ModelAlignmentQuality,
+  val rawMappingReferenceSeconds: List<Double>,
+  val rawMappingPracticeSeconds: List<Double>,
   val mappingReferenceSeconds: List<Double>,
   val mappingPracticeSeconds: List<Double>,
+  val timingMode: AlignmentTimingMode,
+  val timingPolicy: AlignmentTimingPolicy,
+  val timing: ModelAlignmentTiming?,
   val warnings: List<String>,
   val elapsedMs: Long,
   val referenceFrames: Int,
@@ -27,6 +32,8 @@ data class ModelAlignmentResult(
   val referenceEndMs: Long,
   val practiceStartMs: Long,
   val practiceEndMs: Long,
+  val referenceDurationMs: Long,
+  val practiceDurationMs: Long,
 )
 
 sealed interface ModelAlignmentState {
@@ -39,13 +46,19 @@ sealed interface ModelAlignmentState {
   data class Failed(val message: String) : ModelAlignmentState
 }
 
-internal fun parseModelAlignmentResult(
+/**
+ * Parses the raw model alignment output. The result initially uses the raw mapping in both the
+ * "effective" and "raw" slots; [AlignmentTiming.apply] then attaches the selected timing mode.
+ */
+internal fun parseRawModelAlignmentResult(
   run: EngineRunResult,
   mirrorMode: String,
   referenceStartMs: Long,
   referenceEndMs: Long,
   practiceStartMs: Long,
   practiceEndMs: Long,
+  referenceDurationMs: Long,
+  practiceDurationMs: Long,
 ): ModelAlignmentResult {
   val json = JSONObject(run.outputJson)
   val mapping = json.getJSONObject("mapping")
@@ -53,6 +66,8 @@ internal fun parseModelAlignmentResult(
   val practiceTimes = mapping.getJSONArray("practice")
   val qualities = json.getJSONArray("quality")
   val warningsJson = json.optJSONArray("warnings") ?: JSONArray()
+  val rawReference = referenceTimes.toDoubleList()
+  val rawPractice = practiceTimes.toDoubleList()
   return ModelAlignmentResult(
     mirrored = json.getBoolean("mirrored"),
     mirrorMode = mirrorMode,
@@ -61,8 +76,13 @@ internal fun parseModelAlignmentResult(
     fps = json.optInt("fps", 10),
     referenceQuality = parseQuality(qualities.getJSONObject(0)),
     practiceQuality = parseQuality(qualities.getJSONObject(1)),
-    mappingReferenceSeconds = referenceTimes.toDoubleList(),
-    mappingPracticeSeconds = practiceTimes.toDoubleList(),
+    rawMappingReferenceSeconds = rawReference,
+    rawMappingPracticeSeconds = rawPractice,
+    mappingReferenceSeconds = rawReference,
+    mappingPracticeSeconds = rawPractice,
+    timingMode = AlignmentTimingMode.Precise,
+    timingPolicy = AlignmentTimingPolicy.Default,
+    timing = null,
     warnings = List(warningsJson.length()) { warningsJson.getString(it) },
     elapsedMs = run.totalMs,
     referenceFrames = run.referenceFrames,
@@ -71,6 +91,8 @@ internal fun parseModelAlignmentResult(
     referenceEndMs = referenceEndMs,
     practiceStartMs = practiceStartMs,
     practiceEndMs = practiceEndMs,
+    referenceDurationMs = referenceDurationMs,
+    practiceDurationMs = practiceDurationMs,
   )
 }
 
