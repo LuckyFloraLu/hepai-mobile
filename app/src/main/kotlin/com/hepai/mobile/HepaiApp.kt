@@ -55,10 +55,18 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
           ranges = ranges,
           referenceFrames = viewModel.frameStrips[MediaRole.Reference].orEmpty(),
           practiceFrames = viewModel.frameStrips[MediaRole.Practice].orEmpty(),
+          audioWaveforms = viewModel.audioWaveforms,
+          audioOffsetMs = viewModel.audioOffsetMs,
+          modelAlignmentState = viewModel.modelAlignmentState,
           onRangeChange = viewModel::updateRange,
+          onAudioOffsetChange = viewModel::updateAudioOffset,
+          onResetAudioOffset = viewModel::resetAudioOffset,
           onResetRanges = viewModel::resetRanges,
           onBack = viewModel::backToHome,
           onChangeMedia = viewModel::changeMedia,
+          onStartModelAlignment = viewModel::startModelAlignment,
+          onCancelModelAlignment = viewModel::cancelModelAlignment,
+          onDismissModelAlignment = viewModel::dismissModelAlignment,
         )
       }
     }

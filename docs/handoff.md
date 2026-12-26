@@ -4,143 +4,166 @@
 
 ## 一句话现状
 
-合拍 Android 项目已完成**开发环境、Compose 工程骨架、系统选片入口、Media3 双路预览**和**对齐面板的「动作区间选择」**；本轮进一步接入了**「MediaPipe PoseLandmarker + NDK/JNI C++ 数学核心」的最小对齐引擎探测链路**（引擎尚未接到界面）。**对齐页按新方案的改造、对齐任务 / 参数、音频对齐、项目持久化、成片编辑 / 导出、HiGHS 流畅平滑**还没开始。
+合拍 Android 已打通**首页 → 系统选片 → 对齐工作台 → 模型对齐任务**的完整链路：对齐页有共同时间线、独立视频区间、真实音频辅助轴、可拖动小窗预览和共享播放头；`AlignmentEngine` 已接到「开始对齐」，带参数、进度、取消和结果抽屉。**模型映射回写预览 / 时间线、HiGHS 流畅平滑、项目持久化、成片编辑 / 导出**还没做。
 
 ## 项目信息
 
 - 根目录：`/Users/lishengxie/video-align/hepai-mobile`
 - 包名 / namespace：`com.hepai.mobile`
 - 应用名：合拍
-- 现有旧工程：`/Users/lishengxie/video-align/hepai`（C++ core、桌面端、原型素材；不要修改旧 MotionCoach 源码）
+- 桌面参考 / 旧工程：`/Users/lishengxie/video-align/hepai`（C++ core、桌面端、原型素材；不要修改旧 MotionCoach 源码）
 - 产品原型：`/Users/lishengxie/video-align/hepai/artifacts/prototypes/mobile-interaction/index.html`
-  - 配套文件同目录：`preview.png`、`styles.css`、`app.js`、`README.md`
-  - 原型素材仅供设计评审，**没有打进 APK**；模拟器系统相册里另有测试视频。
-- 当前 Git 状态：`main` 已提交，包含初始工程与 Media3 预览（`45e10d9`）、动作区间面板（`84124db`）、帧旋转修复和本轮对齐引擎探测链路；最新 commit 以 `git log` 为准。
+- 当前 Git 状态：`main` 上已有初始工程、Media3 预览、动作区间面板和「MediaPipe + C++ 核心」最小引擎（`56b063d`）；本轮的对齐页改造、音频辅助轴、可拖动小窗和模型对齐 UI 已在最新提交中，最新 commit 以 `git log` 为准。
+- 测试素材：模拟器相册里有 20 秒测试视频（ID 23/24 等），本轮又临时推入 `engine-reference.mp4` / `engine-practice.mp4`（3 秒，androidTest 夹具）用于 UI 跑通模型对齐；这些都**没有打进 APK**。
 
 ## 已完成
 
 ### 1. 工程、首页与系统选片
 
 - 单模块 `:app`，Kotlin + Jetpack Compose + Material 3。
-- 首页按原型重做：品牌头、Hero 渐变卡片（Canvas 曲线）、主按钮、标签、最近项目空状态。
-- 选片抽屉：Material3 `ModalBottomSheet`，两个槽位（参考 / 跟跳原片）各自调用 `ActivityResultContracts.PickVisualMedia()` 的 `VideoOnly`；不申请相册存储权限，Picker 不可用时由契约回退系统文档选择器。
-- `media/VideoMetadataLoader.kt`：读显示名、时长、宽高、旋转和首帧缩略图（API 29+ 优先 `ContentResolver.loadThumbnail`）；读不到时长或宽高就直接判为失败。
-- 抽屉使用 `rememberBottomSheetState(initialValue = Hidden, enabledValues = {Hidden, Expanded})`（Material3 1.5 中旧的 `rememberModalBottomSheetState` 已弃用）。
-- 选片抽屉的「下一步」文案已改为「下一步 · 选择动作区间」，直接进入对齐页。
+- 首页按原型：品牌头、Hero 渐变卡片、主按钮、标签、最近项目空状态。
+- 选片抽屉：Material3 `ModalBottomSheet`，两个槽位（参考 / 跟跳原片）调用 `ActivityResultContracts.PickVisualMedia()` 的 `VideoOnly`，不申请相册存储权限，系统 Photo Picker 不可用时回退文档选择器。
+- `media/VideoMetadataLoader.kt`：读显示名、时长、宽高、旋转和首帧缩略图（API 29+ 优先 `ContentResolver.loadThumbnail`）；读不到时长或宽高直接失败。
+- 图片 / 视频缩略图条、帧旋转修复等沿用之前实现；Photo Picker 返回的 URI 仍只在当前进程内可用，没有持久化权限或复制。
 
-### 2. 对齐面板与动作区间（已完成，下一轮按新方案重做）
+### 2. 对齐工作台（本轮重做）
 
-- 删除旧的 `ui/preview/MediaPreviewScreen.kt`，改为 `ui/align/AlignScreen.kt`。结构：顶部栏「对齐 / 选择动作对应的区间」+ 全屏预览 + 底部对齐设置抽屉。
-- 两路 `ExoPlayer` + `PlayerView`：
-  - 跟跳原片全屏，参考视频右上角 84×149dp 圆角画中画；原片有声，参考静音。
-  - **逐路播放**：点主画面切换原片，点画中画切换参考，区间编辑器头部也各有一个播放键；进入后台时两路都暂停，离开页面时移除 listener 并 `release()`。
-  - 各自 `repeatMode = REPEAT_MODE_ONE`，播放头按 40ms 轮询更新；位置用 `State<Long>` 传给轨道，避免整页重组。
-  - 播放错误显示「视频无法播放，请更换素材」。
-- 区间编辑：
-  - `ui/align/AlignRanges.kt`：`ClipRange(startMs, endMs)`、`AlignRanges`、`clampRange`；最短选区 0.5 秒。
-  - `media/VideoFrameStripLoader.kt`：后台抽取 10 帧、每帧最大 160px，生成缩略图条；`getFrameAtTime / getScaledFrameAtTime` 不应用旋转元数据，所以抽帧后手动旋转（`BitmapRotation.kt`）。加载失败返回空列表，轨道会显示占位渐变。
-  - 轨道上用两端把手调整起点 / 终点；拖拽时用 `rememberUpdatedState` 保存手势开始时的区间基准，防止状态更新打断手势。
-  - 点缩略图条任意位置定位对应视频（约 40ms 后同步到时间状态）；「取起点 / 取终点」读取当前播放头位置写入选区，仍受 0.5 秒最短选区约束。
-  - 显示 `00:05.7 – 00:20.0`、选区和底部摘要；「重置」恢复整段；抽屉可收起 / 展开，收起后只剩标题栏。
-  - 当前播放头、正确性修复：把手被限制在轨道内，轨道内容左右各留 24dp，避免从屏幕边缘拖动时触发系统手势返回。
-- 状态：
-  - `HepaiViewModel` 持有 `alignRanges`、`frameStrips`、草稿和来源 URI。
-  - 同一组素材重新确认时保留区间和缩略图条；更换素材（URI 变化）时重置区间并重载缩略图条。
-  - 旋转屏幕不丢区间和缩略图条；进程重建没有持久化，会回到首页。
-- 抽屉底部的「对齐设置」目前只有区间编辑和摘要；**没有加「开始对齐」按钮和对齐参数**，这是下一步工作。
+文件拆分为：
 
-### 3. 对齐引擎探测链路（本轮重点）
+- `ui/align/AlignScreen.kt`：页面状态、共享播放、时间线几何、播放器、设置抽屉、模型对齐 CTA。
+- `ui/align/AlignPreview.kt`：主画面 + 可拖动小窗、点击交换显示顺序、预览播放 / 换位手势。
+- `ui/align/AlignTimeline.kt`：两段视频轨、独立区间把手、共同播放头。
+- `ui/align/AlignAudioAxis.kt`：音频轴、波形、拖动偏移。
+- `ui/align/AlignModelSheets.kt`：对齐参数抽屉、进度 / 结果抽屉、映射曲线。
+- `ui/align/AudioAlignment.kt`：音频偏移吸附 / 边界 / 重叠窗口 / 共同时间线几何。
+- `ui/align/AlignRanges.kt`：独立选区模型与最短选区约束（0.5 秒）。
 
-- **原生核心**：`app/src/main/cpp/` 从桌面 `hepai` 拷入未改逻辑的 `types.cpp`、`pose.cpp`、`alignment.cpp` 及头文件，加 `alignment_jni.cpp`；CMake / NDK r30 / C++20 / 静态 `libc++`。只包含原始对齐所需的数学核心，**没有** `mapping.cpp` / `timing.cpp` / `audio.cpp` 和 HiGHS。MIT 许可放在 `app/src/main/cpp/LICENSE`，来源说明见 `app/src/main/cpp/README.md`。
-- **JNI 契约**：Kotlin `com.hepai.mobile.engine.NativeAligner.align` ↔ C++ `Java_com_hepai_mobile_engine_NativeAligner_align`。输入是秒时间戳、每帧 33 个 landmark 的 `[x, y, confidence, worldX, worldY, worldZ]` 和原视频分析尺寸；输出 JSON 包含 `mapping`、`cost`、`mirrored`、`mirror_ratio`、`coarse_cost`、`quality`、`samples`、`fps`、`warnings`。JNI 内部复现桌面服务端的 quality 阈值、`clean`、feature 可用性检查和 `two_stage(..., .6, {}, false)` 参数。
-- **姿态链路**：`PoseExtractor` 用 Media3 `media3-inspector-frame` 的 `FrameExtractor` 按桌面端 `ceil(start*fps)` 网格抽帧（默认 5/10/15 fps），每帧转 MediaPipe `BitmapImageBuilder`，以 CPU / VIDEO 模式调用 PoseLandmarker 1.4.0（33 landmarks，`numPoses=1`，检测 / presence / tracking 阈值均为 0.5）。分析尺寸按桌面逻辑将短边限制为 1080 并取偶数。
-- **线程**：`FrameExtractor` 的构造、取帧和关闭全部在 `Dispatchers.Main.immediate` 单线程上；MediaPipe 推理和 landmarker 生命周期在独立单线程 dispatcher；两边通过容量 4 的 Channel 传递。时间戳按桌面逻辑用实际帧时间并保证严格递增。
-- **编排**：`AlignmentEngine` 先逐路提取（当前串行，真机相机 / CPU 资源考虑后可以改并行），再在 `Dispatchers.Default` 调 JNI；`EngineRunResult` 包含输出 JSON、两边帧数、各阶段耗时、分析尺寸和总耗时。`MAX_SAMPLE_PAIRS = 12,000,000` 与桌面服务端一致。
-- **素材 / 依赖**：模型 `app/src/main/assets/models/pose_landmarker_full.task`（9MB，sha 与桌面锁文件一致）从 `hepai` 依赖目录拷入；新增 MediaPipe Tasks Vision 1.4.0、media3-inspector-frame 1.11.2、androidx.concurrent:concurrent-futures-ktx 1.3.0、AndroidX test runner 1.7.0 / ext-junit 1.3.0。MediaPipe 版本特意固定 1.4.0 与桌面锁文件一致，1.5.0 未做一致性验证。ABI 过滤为 arm64-v8a、armeabi-v7a、x86_64。
-- **测试夹具**：`app/src/androidTest/assets/engine/` 放桌面 `artifacts/fixtures/` 的 3 秒 reference.mp4 / practice.mp4（只进 androidTest APK）和 `desktop-golden.json`（桌面后端 fps=10、mirror=auto、0–3s 的完整姿态序列 + 预期原始 mapping / cost / mirrored）。来源与重新生成方法见同目录 README。
-- **实测结果（模拟器 `Medium_Phone_API_37.0`，3 秒 × 2 段，10fps）**：
-  - 端到端：参考 / 原片各 30 帧；首次姿态提取约 5.6s / 段、总耗时约 11.2s，复跑约 3.3s / 段、总耗时约 6.5s；JNI 对齐约 6–7ms；输出 cost 1.589545、mirrored false、检测率 0.7667 / 0.9333。
-  - 桌面同素材：cost 1.682198、mirrored false、检测率 0.5667 / 0.9000；由于 `skeletons` 导出把归一化坐标舍入到 4 位、confidence 舍入到 2 位，直接喂给 Android JNI 核心得到 cost 1.680982、mapping 在 5ms（参考 / 原片）内、mirrored 一致。
-  - 结论：**数学核心 / JNI 与桌面一致**；端到端映射尾部与检测率有差异，来源是 Android MediaPipe / 帧颜色路径与桌面端的姿态推理差异，而不是 C++ 算法。该差异需要在真机、更多素材上继续评估；如要强行对齐，需进一步统一帧颜色转换 / MediaPipe 运行库版本。
-- **构建**：configuration cache 在加入 externalNativeBuild / AndroidTest 后会卡在保存任务图，`gradle.properties` 已把 `org.gradle.configuration-cache` 设为 `false`。本轮首次构建下载依赖 / native 编译约 10 分钟，之后增量很快。debug APK 约 102MB（MediaPipe native + 模型 + 3 个 ABI）。
-- **未做**：引擎还没有开始对齐入口、进度、参数、任务取消和结果回写；HiGHS 流畅平滑、映射曲线 / 速度带、多段替换、Media3 Transformer 导出都还没接入。真机性能尚未测试。
+当前行为：
 
-### 4. 测试
+- **预览**：
+  - 跟跳原片是主画面；参考视频以 92×164dp 上限、按素材比例缩放的圆角小窗浮在主画面上方，默认右上角。
+  - 拖动小窗可在预览区域内移动；点击小窗（或其右上角的双向箭头提示）交换两个视频的显示顺序；显示顺序只影响画面，不改变参考 / 原片的音频和引擎角色。
+  - 预览不显示「原片 / 参考」文字标签；原片有声、参考静音。
+  - 两路都使用 `TextureView`，用 Z 轴保证主画面、小窗、手势层、播放 / 错误提示叠放正确；点击主画面非小窗区域播放 / 暂停。
+  - 不再有全屏半透明叠加、透明度滑杆和「叠加 / 画中画」切换。用户最新确认：**只保留小窗浮在主画面之上这一种**。
+- **共同时间线**：
+  - 参考片段固定在共同时间 0，原片片段整体放在 `audioOffsetMs` 上；两段素材的并集作为时间线视口，片段都完整渲染。
+  - 参考和原片各自保留独立起止点；音频偏移只移动原片片段，**不会改写选区把手**。
+  - 拖动任意视频轨会定位共同播放头并实时更新预览；播放时以参考时间为 master clock，原片按偏移同步，参考 / 原片位置偏差超过 120ms 会纠正原片。
+  - 音频拖动时优先保持当前共同播放头；如果它落到新的重叠窗口外，就夹取到重叠窗口边界。预览只显示两段素材都有画面的重叠窗口。
+  - 原片选区 / 参考选区仍各自使用源时间，最短 0.5 秒；拖动把手不触发预览 seek。
+- **音频轴**：
+  - `AudioWaveformLoader` 后台用 `MediaExtractor` + `MediaCodec` 解码为 240 个归一化峰值；参考音频固定，原片音频可拖动。
+  - 原片音频拖动时，原片视频轨、原片波形和预览一起按偏移移动；偏移由 `snapAudioOffset` 以 50ms 步进、接近 0 时吸附。
+  - 音频偏移不再调用旧的 `withAudioStarts`；参考音频 / 原片音频的视觉位置、播放头线和视频轨统一使用共同时间线。
+  - 音频拖动会暂停播放，结束后不自动恢复。
+- **对齐设置抽屉**：
+  - 头部：共享播放键、预览进度、重置、收起 / 展开。
+  - 中部：参考区间、原片区间、音频轴；可滚动，最大高度 320dp。
+  - 底部始终显示「参数」和「开始对齐」，收起时仍可见；页面默认展开。
+  - 重置按钮会重置两段选区和音频偏移；音频轴里的「复位」只重置音频偏移。
+- **播放**：共享播放 / 暂停；生命周期 `ON_STOP` 时暂停；离开页面释放两路播放器。
 
-- JUnit 4.13.2 + `app/src/test/kotlin/` 下 9 个纯逻辑测试：
-  - `AlignRangesTest`（5 个）：整段初始化、边界夹取、0.5 秒最短选区、极短视频、按角色更新。
-  - `MediaFormattingTest`（4 个）：十分之一秒时间文本、负数夹取、秒数格式、粗粒度时长。
-- 新增 instrumented 测试 `app/src/androidTest/kotlin/com/hepai/mobile/engine/EnginePipelineTest.kt`（2 个）：
-  - `alignsFixtureClipsWithOnDeviceCore`：两段夹具真正走 FrameExtractor → MediaPipe → JNI 全链路，验证 mapping 长度 / 单调 / 范围、quality、cost，并把 JSON 写进 `files/engine-probe.json`、把完整 alignment JSON 打到 logcat。
-  - `desktopPoseSequenceMatchesDesktopAlignment`：把 `desktop-golden.json` 中桌面端的姿态序列直接喂给 Android JNI 核心，校验 mapping（参考 1e-6、原片 5e-3）、cost（5e-3）和 mirrored。
-  - 在 `Medium_Phone_API_37.0` 上 `./gradlew :app:connectedDebugAndroidTest` 通过（2 / 2）；Gradle 在 connected 测试后会卸载应用，取产物请从 logcat / 测试结果文件看。
+### 3. 模型对齐（本轮接入 UI）
+
+- `engine/ModelAlignmentResult.kt` 新增结果数据模型和 JSON 解析；`HepaiViewModel` 持有：
+  - `modelAlignmentState: ModelAlignmentState`（`Idle / Running / Completed / Failed`）；
+  - 可取消的任务 Job、运行 token、主线程 Handler。
+- 交互链路：
+  - 参数抽屉：采样率 5/10/15 fps、镜像 自动 / 同侧 / 镜像，显示分析区间和「尚未接入 HiGHS 平滑」说明；默认 10fps / 自动。
+  - 底部「开始对齐」或参数抽屉内「开始对齐」启动任务；开始前暂停预览；更换素材 / 更换对齐 owner 时取消并清空结果。
+  - 进度抽屉：当前阶段、百分比、取消；取消会取消协程并清理状态。
+  - 结果抽屉：镜像判定、匹配代价、检测率、耗时、分析区间、映射曲线、警告；关闭后回到空闲。旋转时结果保留。
+  - 结果**只展示原始映射，还没有回写到预览 / 时间线**；没有 HiGHS 平滑。
+- 引擎链路沿用 `56b063d` 的 `FrameExtractor → MediaPipe PoseLandmarker → JNI NativeAligner`：
+  - C++ 核心：`types / pose / alignment` 切片、JNI 入口 `Java_com_hepai_mobile_engine_NativeAligner_align`、NDK r30 / CMake / C++20；输出 `mapping / cost / mirrored / mirror_ratio / coarse_cost / quality / samples / fps / warnings`。
+  - 姿态：MediaPipe Tasks Vision 1.4.0、CPU/VIDEO、33 landmarks、分析短边最多 1080、`5/10/15 fps` 网格。
+  - 线程：`FrameExtractor` 构造 / 取帧 / 关闭都在 `Dispatchers.Main.immediate`；MediaPipe 推理在独立单线程；主线程只做轻量进度状态更新。
+  - 失败时保留设置并显示错误，未做自动重试。
+- 模拟器实测：3 秒 × 2 段、10fps、自动镜像时，UI 首次约 18 秒、复跑约 9.9 秒；输出 cost 1.590、自动判断同侧、检测率参考 77% / 原片 93%。在冷缓存 / 更长素材上会明显更慢。
+- 已知姿态差异：Android 端检测率（夹具 0.77 / 0.93）与桌面端（0.57 / 0.90）不一致；桌面姿态数据直接进 Android JNI 核心时 mapping 与 cost 在误差内一致，问题定位在 MediaPipe / 帧颜色路径，不是 C++ 核心或 JNI。真机性能和更多素材仍需验证。
+
+### 4. 测试、构建与 lint
+
+- JUnit 4.13.2，`app/src/test/kotlin/` 共 **13** 个纯逻辑测试：
+  - `AlignRangesTest`（5）：整段初始化、边界夹取、0.5 秒最短选区、极短视频、按角色更新。
+  - `MediaFormattingTest`（4）：时间格式化、负数夹取、秒数格式、粗粒度时长。
+  - `AudioAlignmentTest`（4）：偏移吸附 / 区间边界 / 音频重叠，以及共同时间线视口 / 预览重叠窗口。
+- instrumented 测试共 **3** 个，在 `Medium_Phone_API_37.0` 上通过：
+  - `EnginePipelineTest`（2）：3 秒夹具端到端姿态 + 核心、桌面姿态序列核心一致性。
+  - `AudioWaveformLoaderTest`（1）：真实波形解码 / 归一化。
+- `./gradlew :app:lintDebug`：通过（剩余为 OldTargetApi、依赖版本、InflateParams、Overdraw 等非阻断 warning；已用 media3 `C` 常量、`@androidx.annotation.OptIn(UnstableApi::class)` 修掉 blocking 错误）。
+- `./gradlew :app:assembleDebug`：debug APK 约 103MB，Kotlin 编译无 warning。
+- 在模拟器上手工验证过：
+  - 选片 → 对齐；
+  - 小窗点击交换大小画面、拖动小窗；
+  - 拖动视频时间轴时预览跟着更新；
+  - 拖动原片音频时原片视频和音频一起移动、视频轨完整显示、选区把手不被改写；
+  - 打开参数抽屉、从参数 / 主按钮开始对齐、进度更新、取消；
+  - 3 秒夹具完整跑完模型对齐，结果抽屉显示匹配代价、检测率和映射曲线；
+  - `logcat` 未见 FATAL。
+- `connectedDebugAndroidTest` 会卸载 debug / test APK；每次跑完需要重新安装 debug 包。模拟器 AVD 仍在，最近一次状态是本轮最终 APK 已安装，应用可能停在选片后的对齐页。
 
 ## 已验证
 
-- `./gradlew :app:assembleDebug`：`BUILD SUCCESSFUL`，无 Kotlin 编译警告；加入引擎后 debug APK 约 102MB。
-- `./gradlew :app:testDebugUnitTest`：9 个测试全部通过（5 + 4）。
-- `./gradlew :app:connectedDebugAndroidTest`：在模拟器 `Medium_Phone_API_37.0` 上 2 个引擎测试通过；端到端 3 秒夹具首次姿态提取约 5.6 秒 / 段（总约 11.2 秒），复跑约 3.3 秒 / 段（总约 6.5 秒），JNI 对齐约 6–7ms。
-- 模拟器上已实测过的对齐面板行为（本轮引擎改动未改 UI）：
-  - 选片 → 对齐页，两段缩略图条正常显示；
-  - 点主画面只播放原片，点画中画只播放参考；两个编辑器的播放图标和播放头随之更新；
-  - 拖动参考起点把手、终点把手，区间时间、选区时长和摘要同步更新；
-  - 点原片缩略图条定位后「取起点」，得到 10.0–20.0；「取终点」也可用；
-  - 「重置」恢复两段整段；「收起 / 展开」正常；
-  - 点「更换素材」回到选片抽屉，直接「下一步」返回对齐页时区间保留；换成不同素材时会重置（代码路径已实现）；
-  - 旋转横屏再回竖屏，参考区间仍在；
-  - `logcat` 未见 `PlaybackException` / FATAL。
-- 没有跑通 lint：`:app:lintDebug` 之前在 configuration cache 锁处卡住，被停掉；configuration cache 现已关闭，但 lint 仍待重跑。
-- 没有 UI 自动化测试；新增的 instrumented 测试只覆盖引擎链路。没有真机验证，横屏布局很挤，未做专门优化。
+- `./gradlew :app:assembleDebug`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:connectedDebugAndroidTest` 全部通过（当前 13 个单元测试、3 个 instrumented 测试）。
+- 引擎测试中的原始夹具结果、桌面姿态数据 parity、波形解码测试均通过；3 秒夹具在 UI 中完整对齐成功。
+- 模拟器手工测试覆盖见上一节。没有跑 UI 自动化，也没有真机验证；横屏布局仍然很挤，未专门优化。
 
-当前本地截图（`artifacts/` 在 `.gitignore` 里，不会被提交）：
+当前本地截图（`artifacts/` 在 `.gitignore` 里，不提交）：
 
-- `artifacts/app-on-emulator.png`：首页
-- `artifacts/app-import-sheet.png`：选片抽屉（两段已选）
-- `artifacts/app-align.png`：对齐页，参考区间 4.9–20.0、原片区间 10.0–20.0
+- `artifacts/app-align-final-02-align.png`：对齐工作台（3 秒夹具，参考 / 原片区间、音频轴、参数 CTA）
+- `artifacts/app-align-final-03-swapglyph.png`：点击小窗交换后（参考成为主画面、双向箭头提示）
+- `artifacts/app-align-final-04-20s.png`：最终安装状态（20 秒有声素材、默认右上角小窗、音频波形已加载）
+- `artifacts/app-align-new-10-audio-drag.png`：20 秒素材音频拖动 +1.10s，轨道和预览重排
+- `artifacts/app-align-new-11-params.png`：模型对齐参数抽屉
+- `artifacts/app-align-new-12-running.png`：模型对齐进度
+- `artifacts/app-align-new-18-result.png`：模型对齐结果（代价 1.590、77% / 93%、映射曲线）
+- `artifacts/app-align-new-09-seek.png`：拖动视频时间轴后的共同播放头
+- 之前：`artifacts/app-on-emulator.png`、`app-import-sheet.png`、`app-align.png`（旧版对齐页）。
 
 ## 关键实现说明与踩过的坑
 
-- **`PlayerView` + `SurfaceView` 的 ZOOM 会溢出到顶部栏**：最初用 `RESIZE_MODE_ZOOM`，SurfaceView 放大后超出预览区域，视频盖住顶部栏；现在统一用 `RESIZE_MODE_FIT`。如果以后要恢复 cover，考虑 `media3-ui-compose` 的 `PlayerSurface` + TextureView，或在 Compose 层真正裁剪。
-- **两路播放器仍是独立播放 / 独立循环**，没有统一播放头；时长不同时会逐渐错位。做对齐任务和成片同步时必须重做时钟。
-- **区间把手不要贴屏幕边缘**：之前把手中心在轨道两端时，从屏幕左缘附近起手拖动会被系统「返回」手势吃掉。现在轨道左右保留 24dp，并把把手限制在轨道宽度内；调窄 padding 时注意保留这个安全距离。
-- 拖拽把手时不要用会变化的 `range` 作为 `pointerInput` key，否则每次状态更新都会重启手势；当前做法是在手势开始时保存 `baseRange`，并累加 `dragAmount`。
-- 选片抽屉的「下一步」是 `hide()` 动画结束后再切屏；如果提前移除 composable，协程会取消、回调不会触发。
-- Photo Picker 返回的 URI 目前只在本次 Activity / 进程内可用，没有 `takePersistableUriPermission`，也没有复制进应用存储；做项目持久化时优先复制素材。
-- `HepaiViewModel` 的草稿、区间、缩略图条都只在内存里；没有项目列表、自动保存或撤销 / 重做。
-- 首页「最近项目」仍是静态空状态，数量固定 0。
-- 缩略图条用平台 `MediaMetadataRetriever` 串行抽帧，视频很长时会花一些时间；当前在进入对齐页时异步加载，不阻塞界面。
-- **FrameExtractor 只能在单一应用线程**访问（构造、取帧、关闭都在主线程）；MediaPipe 推理放在独立单线程。不要为了“并行”把 FrameExtractor 调用挪到任意后台线程。
-- **JNI 符号依赖类名**：`NativeAligner` 的包名 / 类名不能随意改，否则 C++ 侧的 `Java_com_hepai_mobile_engine_NativeAligner_align` 会找不到；改包名时一并改 JNI 函数名。
-- 引擎测试后 Gradle 会卸载应用，测试写的 `files/engine-probe.json` 会随之消失；完整结果看 logcat 或 `app/build/outputs/androidTest-results/` 下的测试结果。
-- Android 端姿态推理与桌面端不完全一致：同一素材检测率 0.77 / 0.93 对桌面 0.57 / 0.90，端到端 mapping 尾部也不同；但同一份姿态序列喂给 Android JNI 核心时 mapping / cost 与桌面基本一致。不要把“端到端不一致”误判为 C++ 核心或 JNI 问题。
-- `gradle.properties` 的 configuration cache 已关闭；重新打开前先验证 Gradle 9.6 / AGP 9.5 不会在 externalNativeBuild + AndroidTest 的任务图保存阶段卡住。
-- 引擎首次构建需要下载 MediaPipe / NDK 原生依赖；之后增量构建很快。debug APK 102MB 主要是 MediaPipe native 和 9MB 模型，发行前应做 ABI 拆分 / App Bundle。
+- **不要再把音频偏移写回选区起点**：旧实现 `withAudioStarts` 会把两边 start 都改成音频重叠起点，用户明确反馈这样视频轨看起来被截断、视频也不跟手。现在的模型是参考固定、原片整条移动；`AudioAlignment.kt` 里不再有 `withAudioStarts`。
+- **共同时间线的视口是两段素材的并集**，不是固定参考时长；所以拖动音频时轨道会重新缩放。当前按 50ms 吸附，拖动后的偏移和片段位置不完全等于手指位移，这是视口重排的结果；如果以后想更“跟手”，可考虑拖动期间冻结视口、松手再适配，但会重新引入截断，先不要擅自改回。
+- **预览只播放重叠窗口**：共同播放头是参考绝对时间；当音频偏移把当前播放头挤出重叠窗口时会自动夹取。拖动音频时如果要保持参考画面不动，先把播放头放到重叠窗口内部；当前实现会在边界处移动参考画面。
+- **播放主时钟是参考播放器**：`referencePlayer.currentPosition` 是共同时间；原片目标时间是 `common - audioOffsetMs`，偏差超过 120ms 时纠正。不要改回用原片做 master，否则音频偏移变化时参考会跟着漂。
+- **两路预览都用 `TextureView`**：小窗、主画面、手势层需要正确排序；SurfaceView 会跳到 Compose 视图之上并造成点击 / 叠放问题。`view_texture_player.xml` 现在背景为黑色，不再需要透明叠加。
+- **小窗手势是整块预览上的一个顶层 `pointerInput`**：按小窗矩形做命中判断，区分 tap（交换大小画面）和 drag（移动小窗）；小窗里的箭头只是视觉提示。不要只在小窗内部处理拖动，窗口移动时局部坐标会变化，容易抖。
+- **小窗和音频偏移状态用 `rememberSaveable` / ViewModel**：旋转可以保留；进程被杀回到首页。对齐结果也在 ViewModel 里，旋转不丢。
+- **对齐进度回调来自后台线程**：`AlignmentEngine` 的姿态进度可能从推理线程回调；ViewModel 里通过主线程 Handler post 并检查运行 token，避免任务结束后收到旧进度。取消时递增 token 并 cancel Job。
+- **`FrameExtractor` 只能在单一应用线程访问**（构造 / 取帧 / 关闭都走 `Dispatchers.Main.immediate`）；MediaPipe 推理放在独立单线程；不要把 FrameExtractor 挪到任意后台线程。
+- **JNI 符号依赖类名**：`NativeAligner` 的包名 / 类名不能随意改，否则 `Java_com_hepai_mobile_engine_NativeAligner_align` 会找不到。
+- **注意 `setUsage` / `setContentType` 的常量类型**：要用 `androidx.media3.common.C.USAGE_MEDIA` 和 `C.AUDIO_CONTENT_TYPE_MOVIE`，不要用 `android.media.AudioAttributes` 的同值常量，否则 Android lint 会报 WrongConstant。
+- **Media3 UnstableApi**：`FrameExtractor` 和 `PlayerView.setKeepContentOnPlayerReset` 需要 `@androidx.annotation.OptIn(UnstableApi::class)`；lint 当前已通过。
+- **Photo Picker URI 只在当前进程有效**：没有持久化权限，没有复制进应用存储；做项目持久化时先解决这个。
+- **配置缓存仍关闭**：`gradle.properties` 中 `org.gradle.configuration-cache=false`；Gradle 9.6 / AGP 9.5 在 externalNativeBuild + AndroidTest 下保存任务图会卡住。重新打开前先验证。
+- **引擎测试完成后 Gradle 会卸载 app**：如果想保持模拟器可手工验收，测试后要重装 APK，并重新选片；本轮临时 3 秒夹具仍在模拟器相册。
+- **Android / 桌面端姿态推理存在差异**（见上）；不要把端到端不一致误判成核心或 JNI 问题。
 
 ## 用户当前偏好与约束
 
-- 面向 Android 移动端，优先简洁、快速的动作对齐工作台；视觉方向以现有原型为准。
-- 用户此前明确表示**环境安装希望手动控制**，后续涉及系统级安装/卸载前先询问，不要默认自行装软件。
-- 技术方向：Kotlin + Jetpack Compose + Material 3 + Media3 + MediaPipe Tasks；复用 `hepai` 的 C++ 核心时走 NDK/JNI，**不依赖桌面端 HTTP 服务**。
-- 音频对齐的产品边界已经确认：它只辅助选择视频对齐区间，不是单独的最终对齐结果；当前只做整体偏移，不做拉伸/变速；参考音频固定，原片音频可横向拖动；具体步进 / 吸附待实现时再定。
-- 旧 MotionCoach / MotionCoachDesktop 只作迁移对照，不修改其源码。
-- 素材本机处理、不上传是产品基调。
-- 下一轮对齐页改造已确认的方向（来自前几轮反馈，尚未实现）：
-  - 删除当前「取起点 / 取终点」和选区选择按钮；压缩视频时间轴，把音频轴放到视频轴下面；整条原片音频轴可拖动来对齐起点，再从起点取一段时间对齐两段视频，参考桌面版时间轴。
-  - 拖动视频时间轴时，上方预览必须跟着实时更新。
-  - **参考 / 原片各自保留独立的起止点**。
-  - 参考视频**默认全屏半透明叠加**在预览上（约 35–50% 透明度，可调），保留画中画切换；预览画面上不再显示「原片 / 参考」文字标签。
-  - 已确认先做最小引擎链路（已完成），再改对齐页；模型对齐的主要能力如何呈现在移动端仍待设计（分析区间、5/10/15fps、镜像、流畅 / 精准、速度范围、多段替换等）。
-- 上面「默认全屏半透明」和「保留独立起止点」是用户原话确认的；不要在没有重新确认的情况下改成联动区间。
+- 环境安装由用户手动控制；涉及系统级安装 / 卸载先问，不要默认自行装软件。
+- 素材本机处理、不上传；测试 / 原型素材不要打进正式 APK。
+- 技术栈：Kotlin + Compose + Material3 + Media3 + MediaPipe Tasks + NDK/JNI 复用 `hepai` C++ 核心；不依赖桌面 HTTP 服务。
+- **最新预览要求（覆盖之前的全屏半透明确认）**：
+  - 只保留一个悬浮在主画面上的小窗；
+  - 小窗可以点击，交换两个视频的展示顺序；
+  - 小窗位置可拖动；
+  - 预览不再显示「原片 / 参考」文字标签；
+  - 原先「全屏半透明 35–50%、可调、叠加 / 画中画切换」的要求已被这次确认覆盖，不要再加回。
+- **选区要求**：参考 / 原片各自独立起止点；音频轴只改变原片的共同时间偏移，不自动改选区；不要再做旧的「取起点 / 取终点」。
+- 音频产品边界：参考音频固定；原片音频整体偏移；0.05s 步进、接近 0 吸附；不拉伸 / 变速；只辅助选择视频区间。当前的自动对齐只用视频动作，不用音频做模型对齐。
+- 模型对齐入口：默认 10 fps、自动镜像；可改 5/10/15、同侧/自动/镜像；结果只展示，回写 / 平滑是下一步。用户之前确认先跑通引擎再改对齐页，这两步现在都完成了。
+- 交付习惯：涉及长期任务时先有最小可验证链路，再扩 UI；新增环境 / 系统级变动前先确认。
 
 ## 下一步建议
 
-1. **对齐页改造 + 接引擎（优先）**：按上面「用户当前偏好与约束」中已确认的方案重做对齐页：共同播放头、压缩视频轴、下方音频辅助轴、独立起止点、参考全屏半透明叠加 / 画中画切换；再把 `AlignmentEngine` 接到「开始对齐」，补分析区间、采样率、镜像、流畅 / 精准和进度 / 取消。先跑通同一组素材，再决定结果展示和时间轴回写。
-2. **引擎一致性 / 真机性能 / 平滑**：继续评估 Android 与桌面端 MediaPipe 姿态差异，做真机性能与兼容性测试；随后接入桌面端的 HiGHS 流畅优先平滑、映射曲线 / 速度带和多段替换等高级能力。
-3. **音频辅助轴**：按已确认边界做参考音频固定、原片音频可整体拖动，只辅助视频区间选择；原计划的独立「音频对齐 tab」是否保留，需要结合新方案再确认。
-4. **项目状态与持久化**：项目列表、自动保存、撤销 / 重做、把素材复制到应用存储；`HepaiViewModel` 目前是本次新建流程的临时状态，适合换成仓库层 + `SavedStateHandle` / DataStore / 项目 JSON。
-5. **成片编辑 / 配乐 / 对比 / 导出**：Media3 Transformer 已预留；导出前要定混音和编码规格。
-6. **测试**：继续补选片草稿、缩略图条加载失败、播放错误等纯逻辑测试；有真机后补 UI / instrumented 测试（Photo Picker 回调、播放器生命周期、手势拖动）。
-7. **体验细节**：横屏 / 平板布局；对齐页是否要保留「返回首页」之外的回看路径；引擎首次分析耗时较长时如何给进度和取消。
+1. **模型结果回写预览 / 时间线**：把原始映射 `mapping.reference/practice` 接入预览同步和时间映射曲线；之后再升级成 HiGHS「流畅优先」平滑。
+2. **真机与引擎一致性**：在真机上测 1080p / 4K、长时间素材；继续评估 MediaPipe 颜色 / 版本差异；确认是否需要统一解码路径。
+3. **项目状态与持久化**：项目列表、自动保存、撤销 / 重做、把素材复制进应用存储；现在模型结果、区间、波形和视频都只在内存 / 单次流程里。
+4. **成片编辑 / 配乐 / 对比 / 导出**：Media3 Transformer、音频混音、导出规格。
+5. **测试**：补模型对齐 UI 的 instrumented / 手势测试；横屏 / 平板布局；补齐音频拖动与模型结果的状态测试。
 
 ## 常用命令
 
@@ -154,10 +177,11 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:
 cd /Users/lishengxie/video-align/hepai-mobile
 ./gradlew :app:assembleDebug
 
-# 单元测试
+# 单元测试 / lint
 ./gradlew :app:testDebugUnitTest
+./gradlew :app:lintDebug
 
-# 引擎 instrumented 测试（需要模拟器 / 真机；会安装并卸载 debug + test APK）
+# 引擎 / 波形 instrumented 测试（会卸载 app）
 ./gradlew :app:connectedDebugAndroidTest
 
 # 模拟器（当前已有 AVD）
@@ -173,23 +197,25 @@ adb -s emulator-5554 emu kill
 
 ## 关键文件
 
-- `README.md`：当前工程概览、已实现功能、截图和下一步
-- `docs/environment.md`：环境安装步骤与手工复现说明
-- `app/build.gradle.kts`、`gradle/libs.versions.toml`：依赖与版本
-- `app/src/main/kotlin/com/hepai/mobile/HepaiApp.kt`：页面切换、Photo Picker launcher
-- `app/src/main/kotlin/com/hepai/mobile/HepaiViewModel.kt`：草稿、区间、缩略图条
-- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignScreen.kt`：对齐页、逐路播放、区间编辑器、抽屉
-- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignRanges.kt`：区间模型与最短选区约束
-- `app/src/main/kotlin/com/hepai/mobile/media/VideoFrameStripLoader.kt`：缩略图条抽帧
-- `app/src/main/kotlin/com/hepai/mobile/media/BitmapRotation.kt`：按视频旋转元数据纠正帧方向
+- `README.md`：当前概览、已实现功能、测试和截图
+- `docs/environment.md`：环境安装步骤与手工复现
+- `app/src/main/kotlin/com/hepai/mobile/HepaiApp.kt`：页面切换、Photo Picker launcher、对齐状态回调
+- `app/src/main/kotlin/com/hepai/mobile/HepaiViewModel.kt`：草稿、选区、缩略图、波形、音频偏移、模型对齐状态 / 任务
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignScreen.kt`：对齐工作台主页面、播放时钟、参数入口 / CTA
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignPreview.kt`：主画面 + 可拖动小窗
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignTimeline.kt`：视频轨 / 共同播放头
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignAudioAxis.kt`：音频轴与波形
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignModelSheets.kt`：参数 / 进度 / 结果抽屉
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AudioAlignment.kt`：偏移吸附、边界、重叠窗口、共同时间线
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignRanges.kt`：独立选区和最短选区约束
+- `app/src/main/kotlin/com/hepai/mobile/media/AudioWaveformLoader.kt`：真实音频波形解码
+- `app/src/main/kotlin/com/hepai/mobile/media/VideoFrameStripLoader.kt` / `VideoMetadataLoader.kt` / `BitmapRotation.kt`：缩略图、元数据、旋转
+- `app/src/main/kotlin/com/hepai/mobile/engine/`：`AlignmentEngine`、`PoseExtractor`、`NativeAligner`、`PoseSequenceData`、`ModelAlignmentResult`
 - `app/src/main/kotlin/com/hepai/mobile/ui/import/ImportSheet.kt`：选片抽屉
 - `app/src/main/kotlin/com/hepai/mobile/ui/home/HomeScreen.kt`：首页
-- `app/src/main/kotlin/com/hepai/mobile/ui/theme/Theme.kt`：配色
-- `app/src/main/kotlin/com/hepai/mobile/engine/`：`PoseExtractor`、`NativeAligner`、`AlignmentEngine`、`PoseSequenceData`
-- `app/src/main/cpp/`：桌面核心切片、JNI 包装、CMake、来源说明与 MIT 许可
-- `app/src/main/assets/models/pose_landmarker_full.task`：MediaPipe 姿态模型（9MB，随 APK）
-- `app/src/androidTest/kotlin/com/hepai/mobile/engine/EnginePipelineTest.kt`：引擎链路与桌面姿态一致性测试
-- `app/src/androidTest/assets/engine/`：3 秒测试夹具和桌面 golden 数据（只进 test APK）
+- `app/src/main/cpp/`：核心切片、JNI、CMake、来源与许可
+- `app/src/main/assets/models/pose_landmarker_full.task`：9MB 模型
+- `app/src/androidTest/`：引擎 / 波形测试和 3 秒夹具
+- `app/src/test/`：单元测试
 - `gradle.properties`：configuration cache 暂时关闭
-- `app/src/test/kotlin/`：单元测试
-- 桌面参考（做对齐页时看）：`hepai/docs/合拍使用说明书.md` 第 3–5 节；`hepai/desktop/src/features/project/` 下 `Timeline.tsx`、`Workspace.tsx`、`alignment-target.ts`、`timeline-layout.ts`、`audio-selection.ts`
+- 桌面参考：`hepai/docs/合拍使用说明书.md` 第 3–5 节；`hepai/desktop/src/features/project/` 下 `Timeline.tsx`、`Workspace.tsx`、`alignment-target.ts`、`timeline-layout.ts`、`audio-selection.ts`

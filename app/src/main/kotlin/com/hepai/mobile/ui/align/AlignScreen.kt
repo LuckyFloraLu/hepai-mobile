@@ -3,26 +3,17 @@ package com.hepai.mobile.ui.align
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,61 +31,49 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.hepai.mobile.R
+import com.hepai.mobile.engine.ModelAlignmentState
+import com.hepai.mobile.media.AudioWaveform
 import com.hepai.mobile.media.MediaRole
 import com.hepai.mobile.media.VideoAsset
 import com.hepai.mobile.media.formatPreciseTime
-import com.hepai.mobile.media.formatSeconds
-import com.hepai.mobile.ui.components.accentColor
-import com.hepai.mobile.ui.components.fullLabelRes
-import com.hepai.mobile.ui.components.shortLabelRes
+import com.hepai.mobile.ui.components.HepaiPrimaryButton
 import com.hepai.mobile.ui.theme.HepaiColors
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 /**
- * 对齐面板的第一版：两路独立播放、区间选择。
- * 动作对齐任务本身还没有接入，底部抽屉先完成选区编辑与摘要。
+ * 对齐面板：共同时间线上的独立视频区间 + 音频辅助轴 + 模型对齐入口。
+ * 参考与原片并排校准；预览是一个大画面和一个可拖动小窗，点击小窗交换显示顺序。
  */
 @Composable
 fun AlignScreen(
@@ -104,10 +82,18 @@ fun AlignScreen(
   ranges: AlignRanges,
   referenceFrames: List<Bitmap>,
   practiceFrames: List<Bitmap>,
+  audioWaveforms: Map<MediaRole, AudioWaveform?>,
+  audioOffsetMs: Long,
+  modelAlignmentState: ModelAlignmentState,
   onRangeChange: (MediaRole, Long, Long) -> Unit,
+  onAudioOffsetChange: (Double) -> Unit,
+  onResetAudioOffset: () -> Unit,
   onResetRanges: () -> Unit,
   onBack: () -> Unit,
   onChangeMedia: () -> Unit,
+  onStartModelAlignment: (Int, String) -> Unit,
+  onCancelModelAlignment: () -> Unit,
+  onDismissModelAlignment: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -115,57 +101,136 @@ fun AlignScreen(
   val practicePlayer = remember(practice.uri) { createPlayer(context, audible = true) }
   val referencePlayer = remember(reference.uri) { createPlayer(context, audible = false) }
 
-  var practiceIsPlaying by remember { mutableStateOf(false) }
-  var referenceIsPlaying by remember { mutableStateOf(false) }
-  var practiceReady by remember { mutableStateOf(false) }
-  var referenceReady by remember { mutableStateOf(false) }
-  var playbackError by remember { mutableStateOf(false) }
+  var practiceReady by remember(practicePlayer) { mutableStateOf(false) }
+  var referenceReady by remember(referencePlayer) { mutableStateOf(false) }
+  var playbackError by remember(practicePlayer, referencePlayer) { mutableStateOf(false) }
+  val isPlaying = remember(practicePlayer, referencePlayer) { mutableStateOf(false) }
+  val playheadMs = remember(practicePlayer, referencePlayer) { mutableStateOf(0L) }
+  var resumeAfterScrub by remember { mutableStateOf(false) }
   var dockCollapsed by rememberSaveable { mutableStateOf(false) }
+  var showAlignmentParams by rememberSaveable { mutableStateOf(false) }
+  var alignFps by rememberSaveable { mutableStateOf(DEFAULT_ALIGN_FPS) }
+  var alignMirror by rememberSaveable { mutableStateOf(DEFAULT_ALIGN_MIRROR) }
 
-  // 用 State 对象传递播放头，避免拖动/播放时重组成整页。
-  val practicePosition: MutableState<Long> = remember { mutableStateOf(0L) }
-  val referencePosition: MutableState<Long> = remember { mutableStateOf(0L) }
+  val timeline = commonTimeline(audioOffsetMs, reference.durationMs, practice.durationMs)
+  val playbackEnabled =
+    practiceReady &&
+      referenceReady &&
+      !playbackError &&
+      timeline.playDurationMs > 0L
 
-  LaunchedEffect(practicePlayer) {
-    practicePlayer.setMediaItem(MediaItem.fromUri(practice.uri))
-    practicePlayer.repeatMode = Player.REPEAT_MODE_ONE
-    practicePlayer.prepare()
+  val referenceWaveform = audioWaveforms[MediaRole.Reference]
+  val practiceWaveform = audioWaveforms[MediaRole.Practice]
+  val audioLoading = audioWaveforms.isEmpty()
+  val audioAvailable = referenceWaveform != null && practiceWaveform != null
+  val referenceAspect =
+    if (reference.height > 0) reference.width.toFloat() / reference.height else 9f / 16f
+  val practiceAspect =
+    if (practice.height > 0) practice.width.toFloat() / practice.height else 9f / 16f
+
+  val pauseBoth: () -> Unit = {
+    isPlaying.value = false
+    practicePlayer.pause()
+    referencePlayer.pause()
   }
-  LaunchedEffect(referencePlayer) {
+  val seekCommon: (Long) -> Unit = { requested ->
+    if (timeline.playDurationMs > 0L) {
+      val safe = requested.coerceIn(timeline.playStartMs, timeline.playEndMs)
+      playheadMs.value = safe
+      referencePlayer.seekTo(safe)
+      practicePlayer.seekTo((safe - audioOffsetMs).coerceAtLeast(0L))
+    }
+  }
+  val resumeFromCurrent: () -> Unit = {
+    if (playbackEnabled) {
+      val target = playheadMs.value.coerceIn(timeline.playStartMs, timeline.playEndMs)
+      if (target < timeline.playEndMs - 16L) {
+        seekCommon(target)
+        practicePlayer.play()
+        referencePlayer.play()
+        isPlaying.value = true
+      }
+    }
+  }
+  val togglePlay: () -> Unit = {
+    if (isPlaying.value) {
+      pauseBoth()
+    } else if (playbackEnabled) {
+      val target =
+        if (playheadMs.value >= timeline.playEndMs - 16L) {
+          timeline.playStartMs
+        } else {
+          playheadMs.value.coerceIn(timeline.playStartMs, timeline.playEndMs)
+        }
+      seekCommon(target)
+      practicePlayer.play()
+      referencePlayer.play()
+      isPlaying.value = true
+    }
+  }
+  val beginScrub: () -> Unit = {
+    resumeAfterScrub = isPlaying.value
+    if (isPlaying.value) pauseBoth()
+  }
+  val endScrub: () -> Unit = {
+    if (resumeAfterScrub) {
+      resumeAfterScrub = false
+      resumeFromCurrent()
+    }
+  }
+  val beginAudioEdit: () -> Unit = {
+    if (isPlaying.value) pauseBoth()
+  }
+  val endAudioEdit: () -> Unit = {}
+  val resetAll: () -> Unit = {
+    if (isPlaying.value) pauseBoth()
+    onResetRanges()
+    playheadMs.value = 0L
+    referencePlayer.seekTo(0L)
+    practicePlayer.seekTo(0L)
+  }
+  val resetAudio: () -> Unit = {
+    if (isPlaying.value) pauseBoth()
+    onResetAudioOffset()
+  }
+  val startAlignment: () -> Unit = {
+    if (isPlaying.value) pauseBoth()
+    showAlignmentParams = false
+    onStartModelAlignment(alignFps, alignMirror)
+  }
+
+  LaunchedEffect(practicePlayer, referencePlayer) {
+    practicePlayer.setMediaItem(MediaItem.fromUri(practice.uri))
+    practicePlayer.repeatMode = Player.REPEAT_MODE_OFF
+    practicePlayer.prepare()
     referencePlayer.setMediaItem(MediaItem.fromUri(reference.uri))
-    referencePlayer.repeatMode = Player.REPEAT_MODE_ONE
+    referencePlayer.repeatMode = Player.REPEAT_MODE_OFF
     referencePlayer.prepare()
   }
 
   DisposableEffect(lifecycleOwner, practicePlayer, referencePlayer) {
     val practiceListener =
       object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-          practiceIsPlaying = isPlaying
-        }
-
         override fun onPlaybackStateChanged(playbackState: Int) {
           if (playbackState == Player.STATE_READY) practiceReady = true
         }
 
         override fun onPlayerError(error: PlaybackException) {
           playbackError = true
+          isPlaying.value = false
           practicePlayer.pause()
           referencePlayer.pause()
         }
       }
     val referenceListener =
       object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-          referenceIsPlaying = isPlaying
-        }
-
         override fun onPlaybackStateChanged(playbackState: Int) {
           if (playbackState == Player.STATE_READY) referenceReady = true
         }
 
         override fun onPlayerError(error: PlaybackException) {
           playbackError = true
+          isPlaying.value = false
           practicePlayer.pause()
           referencePlayer.pause()
         }
@@ -173,6 +238,7 @@ fun AlignScreen(
     val lifecycleObserver =
       LifecycleEventObserver { _, event ->
         if (event == Lifecycle.Event.ON_STOP) {
+          isPlaying.value = false
           practicePlayer.pause()
           referencePlayer.pause()
         }
@@ -191,145 +257,134 @@ fun AlignScreen(
     }
   }
 
-  LaunchedEffect(practicePlayer) {
-    while (isActive) {
-      practicePosition.value = practicePlayer.currentPosition
-      delay(40L)
-    }
-  }
-  LaunchedEffect(referencePlayer) {
-    while (isActive) {
-      referencePosition.value = referencePlayer.currentPosition
-      delay(40L)
+  // The common playhead is an absolute reference time. When the audio offset changes while the
+  // playhead remains inside the overlap, only the practice picture moves; reference stays put.
+  LaunchedEffect(practicePlayer, referencePlayer, audioOffsetMs) {
+    if (timeline.playDurationMs > 0L) {
+      val target = playheadMs.value.coerceIn(timeline.playStartMs, timeline.playEndMs)
+      val referenceMoved = target != playheadMs.value
+      playheadMs.value = target
+      if (referenceMoved) {
+        referencePlayer.seekTo(target)
+      }
+      practicePlayer.seekTo((target - audioOffsetMs).coerceAtLeast(0L))
     }
   }
 
-  val practiceLabel = stringResource(MediaRole.Practice.fullLabelRes)
-  val referenceLabel = stringResource(MediaRole.Reference.fullLabelRes)
-
-  val togglePractice = {
-    if (!playbackError) {
-      if (practicePlayer.isPlaying) practicePlayer.pause() else practicePlayer.play()
-    }
-  }
-  val toggleReference = {
-    if (!playbackError) {
-      if (referencePlayer.isPlaying) referencePlayer.pause() else referencePlayer.play()
-    }
-  }
-  val seekPractice = { timeMs: Long ->
-    practicePosition.value = timeMs.coerceAtLeast(0L)
-    practicePlayer.seekTo(timeMs.coerceAtLeast(0L))
-  }
-  val seekReference = { timeMs: Long ->
-    referencePosition.value = timeMs.coerceAtLeast(0L)
-    referencePlayer.seekTo(timeMs.coerceAtLeast(0L))
-  }
-
-  Column(
-    modifier = modifier.fillMaxSize().background(Color.Black),
+  // Reference time is the master clock; the practice picture follows the offset.
+  LaunchedEffect(
+    practicePlayer,
+    referencePlayer,
+    audioOffsetMs,
+    timeline.playStartMs,
+    timeline.playEndMs,
   ) {
-    AlignTopBar(onBack = onBack, onChangeMedia = onChangeMedia)
-
-    Box(
-      modifier =
-        Modifier.weight(1f)
-          .fillMaxWidth()
-          .background(Color.Black)
-          .clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClickLabel =
-              stringResource(
-                if (practiceIsPlaying) R.string.align_pause_role else R.string.align_play_role,
-                practiceLabel,
-              ),
-          ) {
-            togglePractice()
-          },
-    ) {
-      VideoPlayer(player = practicePlayer, modifier = Modifier.fillMaxSize())
-
-      VideoTag(
-        text = stringResource(R.string.label_practice),
-        color = HepaiColors.Practice,
-        modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-      )
-
-      Box(
-        modifier =
-          Modifier.align(Alignment.TopEnd)
-            .padding(top = 12.dp, end = 12.dp)
-            .width(84.dp)
-            .aspectRatio(84f / 149f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.Black)
-            .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(16.dp))
-            .clickable(
-              interactionSource = remember { MutableInteractionSource() },
-              indication = null,
-              onClickLabel =
-                stringResource(
-                  if (referenceIsPlaying) R.string.align_pause_role else R.string.align_play_role,
-                  referenceLabel,
-                ),
-            ) {
-              toggleReference()
-            },
-      ) {
-        VideoPlayer(player = referencePlayer, modifier = Modifier.fillMaxSize())
-        VideoTag(
-          text = stringResource(R.string.label_reference),
-          color = HepaiColors.Cyan,
-          modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
-        )
-        when {
-          playbackError -> Unit
-          !referenceReady ->
-            CircularProgressIndicator(
-              modifier = Modifier.align(Alignment.Center).size(16.dp),
-              color = HepaiColors.Cyan,
-              strokeWidth = 1.5.dp,
-            )
-          !referenceIsPlaying ->
-            PiPPlayBadge(modifier = Modifier.align(Alignment.Center))
+    while (isActive) {
+      if (isPlaying.value && timeline.playDurationMs > 0L) {
+        val common = referencePlayer.currentPosition
+        if (common >= timeline.playEndMs - 16L) {
+          playheadMs.value = timeline.playEndMs
+          pauseBoth()
+        } else {
+          playheadMs.value = common.coerceIn(timeline.playStartMs, timeline.playEndMs)
+          val expectedPractice = (common - audioOffsetMs).coerceAtLeast(0L)
+          if (abs(practicePlayer.currentPosition - expectedPractice) > 120L) {
+            practicePlayer.seekTo(expectedPractice)
+          }
         }
       }
-
-      when {
-        playbackError ->
-          PlaybackErrorBadge(modifier = Modifier.align(Alignment.Center).padding(24.dp))
-        !practiceReady ->
-          CircularProgressIndicator(
-            modifier = Modifier.align(Alignment.Center).size(30.dp),
-            color = HepaiColors.Accent,
-            strokeWidth = 2.5.dp,
-          )
-        !practiceIsPlaying -> CenterPlayBadge(modifier = Modifier.align(Alignment.Center))
-      }
+      delay(40L)
     }
+  }
+
+  val mirrorLabel =
+    stringResource(
+      when (alignMirror) {
+        "yes" -> R.string.align_params_mirror_yes
+        "no" -> R.string.align_params_mirror_no
+        else -> R.string.align_params_mirror_auto
+      }
+    )
+  val alignmentCaption = stringResource(R.string.align_start_caption, alignFps, mirrorLabel)
+  val alignmentRunning = modelAlignmentState is ModelAlignmentState.Running
+
+  Column(modifier = modifier.fillMaxSize().background(Color.Black)) {
+    AlignTopBar(onBack = onBack, onChangeMedia = onChangeMedia)
+
+    AlignPreview(
+      practicePlayer = practicePlayer,
+      referencePlayer = referencePlayer,
+      practiceAspect = practiceAspect,
+      referenceAspect = referenceAspect,
+      practiceReady = practiceReady,
+      referenceReady = referenceReady,
+      playbackError = playbackError,
+      isPlaying = isPlaying.value,
+      onTogglePlay = togglePlay,
+      modifier = Modifier.weight(1f).fillMaxWidth(),
+    )
 
     AlignDock(
       ranges = ranges,
-      practice = practice,
       reference = reference,
-      practiceFrames = practiceFrames,
+      practice = practice,
       referenceFrames = referenceFrames,
-      practicePosition = practicePosition,
-      referencePosition = referencePosition,
-      practiceIsPlaying = practiceIsPlaying,
-      referenceIsPlaying = referenceIsPlaying,
+      practiceFrames = practiceFrames,
+      audioOffsetMs = audioOffsetMs,
+      timeline = timeline,
+      playheadMs = playheadMs,
+      isPlaying = isPlaying.value,
+      playbackEnabled = playbackEnabled,
+      audioLoading = audioLoading,
+      audioAvailable = audioAvailable,
+      referenceWaveform = referenceWaveform,
+      practiceWaveform = practiceWaveform,
+      onTogglePlay = togglePlay,
+      onSeekCommon = seekCommon,
+      onScrubStart = beginScrub,
+      onScrubEnd = endScrub,
+      onAudioOffsetChange = onAudioOffsetChange,
+      onAudioEditStart = beginAudioEdit,
+      onAudioEditEnd = endAudioEdit,
+      onAudioReset = resetAudio,
+      onRangeChange = onRangeChange,
       collapsed = dockCollapsed,
       onToggleCollapsed = { dockCollapsed = !dockCollapsed },
-      onTogglePractice = { togglePractice() },
-      onToggleReference = { toggleReference() },
-      onSeekPractice = seekPractice,
-      onSeekReference = seekReference,
-      onRangeChange = onRangeChange,
-      onResetRanges = onResetRanges,
+      onReset = resetAll,
+      alignmentCaption = alignmentCaption,
+      alignmentRunning = alignmentRunning,
+      onOpenAlignmentParams = { showAlignmentParams = true },
+      onStartAlignment = startAlignment,
     )
   }
+
+  LaunchedEffect(modelAlignmentState) {
+    if (modelAlignmentState !is ModelAlignmentState.Idle) {
+      showAlignmentParams = false
+    }
+  }
+
+  if (showAlignmentParams && modelAlignmentState is ModelAlignmentState.Idle) {
+    AlignmentParameterSheet(
+      fps = alignFps,
+      mirror = alignMirror,
+      ranges = ranges,
+      onFpsChange = { alignFps = it },
+      onMirrorChange = { alignMirror = it },
+      onDismiss = { showAlignmentParams = false },
+      onStart = startAlignment,
+    )
+  }
+
+  ModelAlignmentSheet(
+    state = modelAlignmentState,
+    onCancel = onCancelModelAlignment,
+    onDismiss = onDismissModelAlignment,
+  )
 }
+
+private const val DEFAULT_ALIGN_FPS = 10
+private const val DEFAULT_ALIGN_MIRROR = "auto"
 
 @Composable
 private fun AlignTopBar(
@@ -386,22 +441,35 @@ private fun AlignTopBar(
 @Composable
 private fun AlignDock(
   ranges: AlignRanges,
-  practice: VideoAsset,
   reference: VideoAsset,
-  practiceFrames: List<Bitmap>,
+  practice: VideoAsset,
   referenceFrames: List<Bitmap>,
-  practicePosition: State<Long>,
-  referencePosition: State<Long>,
-  practiceIsPlaying: Boolean,
-  referenceIsPlaying: Boolean,
+  practiceFrames: List<Bitmap>,
+  audioOffsetMs: Long,
+  timeline: CommonTimeline,
+  playheadMs: State<Long>,
+  isPlaying: Boolean,
+  playbackEnabled: Boolean,
+  audioLoading: Boolean,
+  audioAvailable: Boolean,
+  referenceWaveform: AudioWaveform?,
+  practiceWaveform: AudioWaveform?,
+  onTogglePlay: () -> Unit,
+  onSeekCommon: (Long) -> Unit,
+  onScrubStart: () -> Unit,
+  onScrubEnd: () -> Unit,
+  onAudioOffsetChange: (Double) -> Unit,
+  onAudioEditStart: () -> Unit,
+  onAudioEditEnd: () -> Unit,
+  onAudioReset: () -> Unit,
+  onRangeChange: (MediaRole, Long, Long) -> Unit,
   collapsed: Boolean,
   onToggleCollapsed: () -> Unit,
-  onTogglePractice: () -> Unit,
-  onToggleReference: () -> Unit,
-  onSeekPractice: (Long) -> Unit,
-  onSeekReference: (Long) -> Unit,
-  onRangeChange: (MediaRole, Long, Long) -> Unit,
-  onResetRanges: () -> Unit,
+  onReset: () -> Unit,
+  alignmentCaption: String,
+  alignmentRunning: Boolean,
+  onOpenAlignmentParams: () -> Unit,
+  onStartAlignment: () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
 
@@ -414,25 +482,35 @@ private fun AlignDock(
     Column(modifier = Modifier.navigationBarsPadding()) {
       DockHandle()
       Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          text = stringResource(R.string.align_dock_title),
-          color = HepaiColors.Muted,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Medium,
+        SharedPlayButton(
+          isPlaying = isPlaying,
+          enabled = playbackEnabled,
+          onClick = onTogglePlay,
         )
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            text = stringResource(R.string.align_dock_title),
+            color = HepaiColors.Muted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+          )
+          Spacer(Modifier.width(8.dp))
+          CommonPreviewTime(
+            playheadMs = playheadMs,
+            playStartMs = timeline.playStartMs,
+            playEndMs = timeline.playEndMs,
+          )
+        }
         DockTextAction(
           text = stringResource(R.string.align_reset),
-          onClick = onResetRanges,
+          onClick = onReset,
         )
         DockTextAction(
-          text =
-            stringResource(
-              if (collapsed) R.string.align_expand else R.string.align_collapse
-            ),
+          text = stringResource(if (collapsed) R.string.align_expand else R.string.align_collapse),
           onClick = onToggleCollapsed,
           trailingIcon = {
             Icon(
@@ -449,46 +527,156 @@ private fun AlignDock(
         Column(
           modifier =
             Modifier.fillMaxWidth()
-              .heightIn(max = 360.dp)
+              .heightIn(max = 320.dp)
               .verticalScroll(rememberScrollState())
               .padding(horizontal = 24.dp)
-              .padding(top = 4.dp, bottom = 14.dp),
+              .padding(top = 2.dp, bottom = 12.dp),
         ) {
           RangeEditor(
             role = MediaRole.Reference,
             title = stringResource(R.string.align_range_reference),
             range = ranges.reference,
-            durationMs = reference.durationMs,
+            clipOffsetMs = 0L,
+            clipDurationMs = reference.durationMs,
             frames = referenceFrames,
-            playhead = referencePosition,
-            isPlaying = referenceIsPlaying,
-            onTogglePlay = onToggleReference,
+            playheadMs = playheadMs,
+            timeline = timeline,
+            onSeekCommon = onSeekCommon,
+            onScrubStart = onScrubStart,
+            onScrubEnd = onScrubEnd,
             onRangeChange = { startMs, endMs ->
               onRangeChange(MediaRole.Reference, startMs, endMs)
             },
-            onSeek = onSeekReference,
           )
-          Spacer(Modifier.height(14.dp))
+          Spacer(Modifier.height(8.dp))
           RangeEditor(
             role = MediaRole.Practice,
             title = stringResource(R.string.align_range_practice),
             range = ranges.practice,
-            durationMs = practice.durationMs,
+            clipOffsetMs = audioOffsetMs,
+            clipDurationMs = practice.durationMs,
             frames = practiceFrames,
-            playhead = practicePosition,
-            isPlaying = practiceIsPlaying,
-            onTogglePlay = onTogglePractice,
+            playheadMs = playheadMs,
+            timeline = timeline,
+            onSeekCommon = onSeekCommon,
+            onScrubStart = onScrubStart,
+            onScrubEnd = onScrubEnd,
             onRangeChange = { startMs, endMs ->
               onRangeChange(MediaRole.Practice, startMs, endMs)
             },
-            onSeek = onSeekPractice,
           )
-          Spacer(Modifier.height(14.dp))
-          RangeSummary(ranges = ranges)
+          Spacer(Modifier.height(6.dp))
+          AudioAxis(
+            loading = audioLoading,
+            available = audioAvailable,
+            offsetMs = audioOffsetMs,
+            referenceWaveform = referenceWaveform,
+            practiceWaveform = practiceWaveform,
+            referenceDurationMs = reference.durationMs,
+            practiceDurationMs = practice.durationMs,
+            timeline = timeline,
+            playheadMs = playheadMs,
+            onOffsetChange = onAudioOffsetChange,
+            onEditStart = onAudioEditStart,
+            onEditEnd = onAudioEditEnd,
+            onReset = onAudioReset,
+          )
+        }
+      }
+
+      Column(
+        modifier =
+          Modifier.fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(top = 2.dp, bottom = 10.dp),
+      ) {
+        if (!collapsed) {
+          Text(
+            text = alignmentCaption,
+            color = HepaiColors.Muted,
+            fontSize = 10.sp,
+            letterSpacing = 0.2.sp,
+          )
+          Spacer(Modifier.height(4.dp))
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          TextButton(
+            onClick = onOpenAlignmentParams,
+            modifier = Modifier.height(50.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.align_params),
+              color = colors.onSurfaceVariant,
+              fontSize = 12.5.sp,
+            )
+          }
+          Spacer(Modifier.width(6.dp))
+          HepaiPrimaryButton(
+            text =
+              stringResource(
+                if (alignmentRunning) R.string.align_running_title else R.string.align_start
+              ),
+            onClick = onStartAlignment,
+            enabled = !alignmentRunning,
+            modifier = Modifier.weight(1f),
+          )
         }
       }
     }
   }
+}
+
+@Composable
+private fun SharedPlayButton(
+  isPlaying: Boolean,
+  enabled: Boolean,
+  onClick: () -> Unit,
+) {
+  Box(
+    modifier =
+      Modifier.size(30.dp)
+        .clip(CircleShape)
+        .background(HepaiColors.Accent.copy(alpha = if (enabled) 0.14f else 0.05f))
+        .clickable(enabled = enabled, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+      painter = painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+      contentDescription =
+        stringResource(
+          if (isPlaying) R.string.align_pause_preview else R.string.align_play_preview
+        ),
+      tint = if (enabled) HepaiColors.Accent else HepaiColors.Faint,
+      modifier =
+        Modifier.size(14.dp).padding(start = if (isPlaying) 0.dp else 1.5.dp),
+    )
+  }
+}
+
+@Composable
+private fun CommonPreviewTime(
+  playheadMs: State<Long>,
+  playStartMs: Long,
+  playEndMs: Long,
+) {
+  val duration = (playEndMs - playStartMs).coerceAtLeast(0L)
+  val position = (playheadMs.value - playStartMs).coerceIn(0L, duration)
+  Text(
+    text =
+      stringResource(
+        R.string.align_common_preview,
+        formatPreciseTime(position),
+        formatPreciseTime(duration),
+      ),
+    color = HepaiColors.Muted,
+    fontSize = 10.5.sp,
+    fontFamily = FontFamily.Monospace,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+  )
 }
 
 @Composable
@@ -529,463 +717,6 @@ private fun DockTextAction(
   }
 }
 
-@Composable
-private fun RangeEditor(
-  role: MediaRole,
-  title: String,
-  range: ClipRange,
-  durationMs: Long,
-  frames: List<Bitmap>,
-  playhead: State<Long>,
-  isPlaying: Boolean,
-  onTogglePlay: () -> Unit,
-  onRangeChange: (Long, Long) -> Unit,
-  onSeek: (Long) -> Unit,
-) {
-  val accent = role.accentColor
-  val roleLabel = stringResource(role.fullLabelRes)
-  val timeText =
-    stringResource(
-      R.string.align_time_range,
-      formatPreciseTime(range.startMs),
-      formatPreciseTime(range.endMs),
-    )
-
-  Column(modifier = Modifier.fillMaxWidth()) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(
-        text = title,
-        color = accent,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-      )
-      Spacer(Modifier.weight(1f))
-      Text(
-        text = timeText,
-        color = MaterialTheme.colorScheme.onBackground,
-        fontSize = 11.5.sp,
-        fontFamily = FontFamily.Monospace,
-      )
-      Spacer(Modifier.width(8.dp))
-      Box(
-        modifier =
-          Modifier.size(30.dp)
-            .clip(CircleShape)
-            .background(accent.copy(alpha = 0.12f))
-            .clickable(onClick = onTogglePlay),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          painter = painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-          contentDescription =
-            stringResource(
-              if (isPlaying) R.string.align_pause_role else R.string.align_play_role,
-              roleLabel,
-            ),
-          tint = accent,
-          modifier =
-            Modifier.size(14.dp).padding(start = if (isPlaying) 0.dp else 1.5.dp),
-        )
-      }
-    }
-    Spacer(Modifier.height(8.dp))
-    RangeTrack(
-      role = role,
-      range = range,
-      durationMs = durationMs,
-      frames = frames,
-      playhead = playhead,
-      onRangeChange = onRangeChange,
-      onSeek = onSeek,
-    )
-    Spacer(Modifier.height(8.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      MiniActionButton(
-        text = stringResource(R.string.align_take_start),
-        onClick = { onRangeChange(playhead.value, range.endMs) },
-      )
-      Spacer(Modifier.width(6.dp))
-      MiniActionButton(
-        text = stringResource(R.string.align_take_end),
-        onClick = { onRangeChange(range.startMs, playhead.value) },
-      )
-      Spacer(Modifier.weight(1f))
-      Text(
-        text = stringResource(R.string.align_range_length, formatSeconds(range.durationMs) + "s"),
-        color = HepaiColors.Muted,
-        fontSize = 11.sp,
-      )
-    }
-  }
-}
-
-@Composable
-private fun RangeTrack(
-  role: MediaRole,
-  range: ClipRange,
-  durationMs: Long,
-  frames: List<Bitmap>,
-  playhead: State<Long>,
-  onRangeChange: (Long, Long) -> Unit,
-  onSeek: (Long) -> Unit,
-) {
-  val accent = role.accentColor
-  val roleLabel = stringResource(role.fullLabelRes)
-  val safeDuration = durationMs.coerceAtLeast(1L)
-  val startFraction = (range.startMs.toFloat() / safeDuration).coerceIn(0f, 1f)
-  val endFraction = (range.endMs.toFloat() / safeDuration).coerceIn(0f, 1f)
-  val latestRange by rememberUpdatedState(range)
-  val latestOnRangeChange by rememberUpdatedState(onRangeChange)
-  val latestOnSeek by rememberUpdatedState(onSeek)
-  val density = LocalDensity.current
-  val shape = RoundedCornerShape(10.dp)
-
-  BoxWithConstraints(
-    modifier = Modifier.fillMaxWidth().height(64.dp),
-  ) {
-    val width = maxWidth
-    val widthPx = with(density) { width.toPx() }
-
-    Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .clip(shape)
-          .background(HepaiColors.SlotThumb)
-          .border(1.dp, HepaiColors.Line, shape),
-    ) {
-      if (frames.isNotEmpty()) {
-        Row(Modifier.fillMaxSize()) {
-          frames.forEach { frame ->
-            Image(
-              bitmap = remember(frame) { frame.asImageBitmap() },
-              contentDescription = null,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-          }
-        }
-      } else {
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(
-                Brush.horizontalGradient(
-                  listOf(Color(0xFF161A20), Color(0xFF20252D), Color(0xFF161A20))
-                )
-              )
-        )
-      }
-
-      if (startFraction > 0f) {
-        Box(
-          modifier =
-            Modifier.align(Alignment.TopStart)
-              .width(width * startFraction)
-              .fillMaxHeight()
-              .background(Color.Black.copy(alpha = 0.62f))
-        )
-      }
-      if (endFraction < 1f) {
-        Box(
-          modifier =
-            Modifier.align(Alignment.TopEnd)
-              .width(width * (1f - endFraction))
-              .fillMaxHeight()
-              .background(Color.Black.copy(alpha = 0.62f))
-        )
-      }
-
-      Box(
-        modifier =
-          Modifier.offset(x = width * startFraction)
-            .width(width * (endFraction - startFraction))
-            .fillMaxHeight()
-            .border(1.5.dp, accent.copy(alpha = 0.92f), RoundedCornerShape(8.dp))
-      )
-    }
-
-    Box(
-      modifier =
-        Modifier.matchParentSize().pointerInput(widthPx, safeDuration) {
-          detectTapGestures { offset ->
-            if (widthPx > 0f) {
-              latestOnSeek((offset.x / widthPx * safeDuration).toLong().coerceIn(0L, safeDuration))
-            }
-          }
-        }
-    )
-
-    PlayheadOverlay(
-      playhead = playhead,
-      durationMs = safeDuration,
-      trackWidth = width,
-      modifier = Modifier.matchParentSize(),
-    )
-
-    val startHandleModifier =
-      Modifier.align(Alignment.CenterStart)
-        .offset(x = (width * startFraction - 14.dp).coerceIn(0.dp, (width - 28.dp).coerceAtLeast(0.dp)))
-        .size(width = 28.dp, height = 64.dp)
-        .pointerInput(widthPx, safeDuration) {
-          var baseRange: ClipRange? = null
-          var accumulatedPx = 0f
-          detectHorizontalDragGestures(
-            onDragStart = {
-              baseRange = latestRange
-              accumulatedPx = 0f
-            },
-            onHorizontalDrag = { change, dragAmount ->
-              change.consume()
-              accumulatedPx += dragAmount
-              baseRange?.let { base ->
-                val deltaMs = (accumulatedPx / widthPx * safeDuration).toLong()
-                latestOnRangeChange(base.startMs + deltaMs, base.endMs)
-              }
-            },
-          )
-        }
-    RangeHandle(
-      modifier = startHandleModifier,
-      description = stringResource(R.string.align_handle_start, roleLabel),
-      color = Color.White,
-    )
-
-    val endHandleModifier =
-      Modifier.align(Alignment.CenterStart)
-        .offset(x = (width * endFraction - 14.dp).coerceIn(0.dp, (width - 28.dp).coerceAtLeast(0.dp)))
-        .size(width = 28.dp, height = 64.dp)
-        .pointerInput(widthPx, safeDuration) {
-          var baseRange: ClipRange? = null
-          var accumulatedPx = 0f
-          detectHorizontalDragGestures(
-            onDragStart = {
-              baseRange = latestRange
-              accumulatedPx = 0f
-            },
-            onHorizontalDrag = { change, dragAmount ->
-              change.consume()
-              accumulatedPx += dragAmount
-              baseRange?.let { base ->
-                val deltaMs = (accumulatedPx / widthPx * safeDuration).toLong()
-                latestOnRangeChange(base.startMs, base.endMs + deltaMs)
-              }
-            },
-          )
-        }
-    RangeHandle(
-      modifier = endHandleModifier,
-      description = stringResource(R.string.align_handle_end, roleLabel),
-      color = Color.White,
-    )
-  }
-}
-
-@Composable
-private fun PlayheadOverlay(
-  playhead: State<Long>,
-  durationMs: Long,
-  trackWidth: Dp,
-  modifier: Modifier = Modifier,
-) {
-  val positionMs = playhead.value
-  val fraction = (positionMs.toFloat() / durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
-  Box(modifier = modifier) {
-    Box(
-      modifier =
-        Modifier.offset(x = trackWidth * fraction - 1.dp)
-          .width(2.dp)
-          .fillMaxHeight()
-          .background(Color.White.copy(alpha = 0.9f))
-    )
-  }
-}
-
-@Composable
-private fun RangeHandle(
-  modifier: Modifier,
-  description: String,
-  color: Color,
-) {
-  Box(
-    modifier = modifier.semantics { contentDescription = description },
-    contentAlignment = Alignment.Center,
-  ) {
-    Box(
-      modifier =
-        Modifier.width(4.dp)
-          .height(30.dp)
-          .clip(RoundedCornerShape(2.dp))
-          .background(color)
-    )
-  }
-}
-
-@Composable
-private fun RangeSummary(ranges: AlignRanges) {
-  Row(modifier = Modifier.fillMaxWidth()) {
-    RangeSummaryPill(role = MediaRole.Reference, range = ranges.reference)
-    Spacer(Modifier.width(8.dp))
-    RangeSummaryPill(role = MediaRole.Practice, range = ranges.practice)
-  }
-}
-
-@Composable
-private fun RangeSummaryPill(
-  role: MediaRole,
-  range: ClipRange,
-) {
-  val time =
-    stringResource(
-      R.string.align_time_range,
-      formatPreciseTime(range.startMs),
-      formatPreciseTime(range.endMs),
-    )
-  val label = stringResource(role.shortLabelRes)
-  Surface(
-    shape = CircleShape,
-    color = HepaiColors.SlotThumb,
-    border = BorderStroke(1.dp, HepaiColors.Line),
-  ) {
-    Text(
-      text = stringResource(R.string.align_summary_pill, label, time),
-      color = HepaiColors.Muted,
-      fontSize = 11.sp,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-    )
-  }
-}
-
-@Composable
-private fun MiniActionButton(
-  text: String,
-  onClick: () -> Unit,
-) {
-  Box(
-    modifier =
-      Modifier.clip(RoundedCornerShape(9.dp))
-        .background(HepaiColors.SlotThumb)
-        .border(1.dp, HepaiColors.Line, RoundedCornerShape(9.dp))
-        .clickable(onClick = onClick)
-        .padding(horizontal = 10.dp, vertical = 6.dp),
-  ) {
-    Text(
-      text = text,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      fontSize = 11.5.sp,
-    )
-  }
-}
-
-@Composable
-private fun VideoTag(
-  text: String,
-  color: Color,
-  modifier: Modifier = Modifier,
-) {
-  Surface(
-    modifier = modifier,
-    shape = CircleShape,
-    color = Color.Black.copy(alpha = 0.66f),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-  ) {
-    Text(
-      text = text,
-      color = color,
-      fontSize = 10.sp,
-      fontWeight = FontWeight.Medium,
-      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-    )
-  }
-}
-
-@Composable
-private fun CenterPlayBadge(modifier: Modifier = Modifier) {
-  Box(
-    modifier =
-      modifier
-        .size(64.dp)
-        .clip(CircleShape)
-        .background(Color.Black.copy(alpha = 0.55f))
-        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
-    contentAlignment = Alignment.Center,
-  ) {
-    Icon(
-      painter = painterResource(R.drawable.ic_play),
-      contentDescription = null,
-      tint = Color.White,
-      modifier = Modifier.size(28.dp).padding(start = 3.dp),
-    )
-  }
-}
-
-@Composable
-private fun PiPPlayBadge(modifier: Modifier = Modifier) {
-  Box(
-    modifier =
-      modifier
-        .size(30.dp)
-        .clip(CircleShape)
-        .background(Color.Black.copy(alpha = 0.5f))
-        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
-    contentAlignment = Alignment.Center,
-  ) {
-    Icon(
-      painter = painterResource(R.drawable.ic_play),
-      contentDescription = null,
-      tint = Color.White,
-      modifier = Modifier.size(14.dp).padding(start = 2.dp),
-    )
-  }
-}
-
-@Composable
-private fun PlaybackErrorBadge(modifier: Modifier = Modifier) {
-  Surface(
-    modifier = modifier,
-    shape = RoundedCornerShape(16.dp),
-    color = Color.Black.copy(alpha = 0.72f),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        painter = painterResource(R.drawable.ic_warning),
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.error,
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(Modifier.width(8.dp))
-      Text(
-        text = stringResource(R.string.video_playback_error),
-        color = MaterialTheme.colorScheme.onBackground,
-        fontSize = 12.5.sp,
-      )
-    }
-  }
-}
-
-@Composable
-private fun VideoPlayer(
-  player: Player,
-  modifier: Modifier = Modifier,
-) {
-  AndroidView(
-    factory = { context ->
-      PlayerView(context).apply {
-        useController = false
-        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-        setShutterBackgroundColor(android.graphics.Color.BLACK)
-        setKeepContentOnPlayerReset(true)
-      }
-    },
-    update = { view -> view.player = player },
-    onRelease = { view -> view.player = null },
-    modifier = modifier,
-  )
-}
-
 private fun createPlayer(
   context: Context,
   audible: Boolean,
@@ -993,8 +724,8 @@ private fun createPlayer(
   ExoPlayer.Builder(context).build().apply {
     setAudioAttributes(
       AudioAttributes.Builder()
-        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
         .build(),
       audible,
     )

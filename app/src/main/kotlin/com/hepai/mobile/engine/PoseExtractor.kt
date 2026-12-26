@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.concurrent.futures.await
 import androidx.media3.common.MediaItem
 import androidx.media3.inspector.frame.FrameExtractor
+import androidx.media3.common.util.UnstableApi
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -30,6 +31,7 @@ import kotlinx.coroutines.withContext
  * PoseLandmarker on the sampled frames. All FrameExtractor access stays on the main thread;
  * MediaPipe runs on a dedicated single thread.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 internal object PoseExtractor {
   private const val MODEL_ASSET = "models/pose_landmarker_full.task"
   private class Sample(
