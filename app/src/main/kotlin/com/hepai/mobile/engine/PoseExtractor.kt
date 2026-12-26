@@ -1,0 +1,223 @@
+package com.hepai.mobile.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.concurrent.futures.await
+import androidx.media3.common.MediaItem
+import androidx.media3.inspector.frame.FrameExtractor
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
+import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
+import java.util.concurrent.Executors
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Decodes a video at a fixed sampling grid with Media3 FrameExtractor and runs MediaPipe
+ * PoseLandmarker on the sampled frames. All FrameExtractor access stays on the main thread;
+ * MediaPipe runs on a dedicated single thread.
+ */
+internal object PoseExtractor {
+  private const val MODEL_ASSET = "models/pose_landmarker_full.task"
+  private class Sample(
+    val bitmap: Bitmap,
+    val timestampMs: Long,
+  )
+
+  suspend fun extract(
+    context: Context,
+    uri: Uri,
+    startMs: Long,
+    endMs: Long,
+    fps: Int,
+    onProgress: (Float) -> Unit = {},
+  ): PoseSequenceData {
+    require(fps == 5 || fps == 10 || fps == 15) { "姿态采样率必须是 5/10/15 fps" }
+    require(startMs >= 0L && endMs - startMs >= 500L) { "姿态采样区间至少需要 0.5 秒" }
+
+    val appContext = context.applicationContext
+    val poseDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    try {
+      return coroutineScope {
+        val channel = Channel<Sample>(capacity = 4)
+        val mediaItem = MediaItem.fromUri(uri)
+        val producer =
+          launch(Dispatchers.Main.immediate) {
+            try {
+              val extractor = FrameExtractor.Builder(appContext, mediaItem).build()
+              try {
+                var grid = ceil(startMs * fps / 1000.0 - 1e-6).toLong()
+                var lastTimestamp = -1L
+                var samples = 0
+                val maxSamples = ((endMs - startMs) * fps / 1000.0).toInt() + fps + 4
+                while (samples < maxSamples) {
+                  val targetMs = grid * 1000L / fps
+                  if (targetMs >= endMs) break
+                  val frame = extractor.getFrame(targetMs).await()
+                  val actual = frame.presentationTimeMs
+                  if (actual >= endMs) break
+                  val timestamp = max(actual, lastTimestamp + 1)
+                  lastTimestamp = timestamp
+                  channel.send(Sample(frame.bitmap, timestamp))
+                  samples++
+                  grid = max(grid + 1, floor(actual.toDouble() * fps / 1000.0).toLong() + 1)
+                }
+              } finally {
+                extractor.close()
+              }
+            } catch (error: Throwable) {
+              channel.close(error)
+              throw error
+            } finally {
+              channel.close()
+            }
+          }
+
+        val sequence =
+          withContext(poseDispatcher) {
+            val landmarker = createLandmarker(appContext)
+            try {
+              val times = ArrayList<Double>()
+              val points = ArrayList<Float>()
+              var width = 0
+              var height = 0
+              for (sample in channel) {
+                val bitmap = fitAnalysisSize(sample.bitmap)
+                val ownedBitmap = bitmap !== sample.bitmap
+                try {
+                  val image = BitmapImageBuilder(bitmap).build()
+                  val result =
+                    try {
+                      landmarker.detectForVideo(image, sample.timestampMs)
+                    } finally {
+                      image.close()
+                    }
+                  if (width == 0) {
+                    width = bitmap.width
+                    height = bitmap.height
+                  } else if (width != bitmap.width || height != bitmap.height) {
+                    throw IllegalStateException("视频帧尺寸发生变化，无法继续采样")
+                  }
+                  times += sample.timestampMs / 1000.0
+                  appendPose(result, bitmap.width, bitmap.height, points)
+                  onProgress(
+                    ((sample.timestampMs - startMs).coerceAtLeast(0L).toFloat() /
+                        (endMs - startMs).toFloat())
+                      .coerceIn(0f, 1f)
+                  )
+                } finally {
+                  if (ownedBitmap) bitmap.recycle()
+                }
+              }
+              if (times.isEmpty()) throw IllegalStateException("所选区间没有可解码画面")
+              PoseSequenceData(times.toDoubleArray(), points.toFloatArray(), width, height)
+            } finally {
+              landmarker.close()
+            }
+          }
+
+        producer.join()
+        sequence
+      }
+    } finally {
+      poseDispatcher.close()
+    }
+  }
+
+  private fun createLandmarker(context: Context): PoseLandmarker {
+    val baseOptions =
+      BaseOptions.builder()
+        .setModelAssetPath(MODEL_ASSET)
+        .setDelegate(Delegate.CPU)
+        .build()
+    val options =
+      PoseLandmarker.PoseLandmarkerOptions.builder()
+        .setBaseOptions(baseOptions)
+        .setRunningMode(RunningMode.VIDEO)
+        .setNumPoses(1)
+        .setMinPoseDetectionConfidence(0.5f)
+        .setMinPosePresenceConfidence(0.5f)
+        .setMinTrackingConfidence(0.5f)
+        .setOutputSegmentationMasks(false)
+        .build()
+    return PoseLandmarker.createFromOptions(context, options)
+  }
+
+  private fun appendPose(
+    result: PoseLandmarkerResult,
+    width: Int,
+    height: Int,
+    points: MutableList<Float>,
+  ) {
+    val landmarks = result.landmarks().firstOrNull()
+    val world = result.worldLandmarks().firstOrNull()
+    if (landmarks == null || landmarks.size != PoseSequenceData.LANDMARKS) {
+      repeat(PoseSequenceData.LANDMARKS) {
+        points += Float.NaN
+        points += Float.NaN
+        points += 0f
+        points += Float.NaN
+        points += Float.NaN
+        points += Float.NaN
+      }
+      return
+    }
+
+    for (index in 0 until PoseSequenceData.LANDMARKS) {
+      val point = landmarks[index]
+      points += point.x() * width
+      points += point.y() * height
+      points += min(point.visibility().orElse(0f), point.presence().orElse(0f))
+      val worldPoint = world?.getOrNull(index)
+      if (worldPoint == null) {
+        points += Float.NaN
+        points += Float.NaN
+        points += Float.NaN
+      } else {
+        points += worldPoint.x()
+        points += worldPoint.y()
+        points += worldPoint.z()
+      }
+    }
+  }
+
+  private fun fitAnalysisSize(bitmap: Bitmap): Bitmap {
+    val (width, height) = analysisDimensions(bitmap.width, bitmap.height)
+    if (width == bitmap.width && height == bitmap.height) return bitmap
+    return Bitmap.createScaledBitmap(bitmap, width, height, true)
+  }
+
+  /** Mirrors the desktop analysis dimensions: cap the short side at 1080 and force even sizes. */
+  internal fun analysisDimensions(width: Int, height: Int): Pair<Int, Int> {
+    require(width > 0 && height > 0) { "视频尺寸无效" }
+    var w = width
+    var h = height
+    if (w < h) {
+      if (w > 1080) {
+        val scale = 1080.0 / w
+        w = 1080
+        h = max(2, (h * scale).roundToInt())
+      }
+    } else if (h > 1080) {
+      val scale = 1080.0 / h
+      h = 1080
+      w = max(2, (w * scale).roundToInt())
+    }
+    w = max(2, w / 2 * 2)
+    h = max(2, h / 2 * 2)
+    return w to h
+  }
+}

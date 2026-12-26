@@ -12,12 +12,30 @@ android {
     }
   }
 
+  ndkVersion = "30.0.16248370"
+
   defaultConfig {
     applicationId = "com.hepai.mobile"
     minSdk = 28
     targetSdk = 36
     versionCode = 1
     versionName = "0.1.0"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    }
+    externalNativeBuild {
+      cmake {
+        arguments += "-DANDROID_STL=c++_static"
+      }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+      version = "3.31.6"
+    }
   }
 
   buildTypes {
@@ -67,8 +85,14 @@ dependencies {
   implementation(libs.media3.common)
   implementation(libs.media3.exoplayer)
   implementation(libs.media3.ui)
+  implementation(libs.media3.inspector.frame)
+  implementation(libs.androidx.concurrent.futures.ktx)
+  implementation(libs.mediapipe.tasks.vision)
 
   debugImplementation(libs.androidx.compose.ui.tooling)
 
   testImplementation(libs.junit)
+
+  androidTestImplementation(libs.androidx.test.ext.junit)
+  androidTestImplementation(libs.androidx.test.runner)
 }
