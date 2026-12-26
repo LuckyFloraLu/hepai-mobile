@@ -41,6 +41,9 @@ object VideoMetadataLoader {
         height = swap
       }
 
+      // 后续要对齐区间，读不到时长或画面尺寸的素材直接按读取失败处理。
+      if (durationMs <= 0L || width <= 0 || height <= 0) return null
+
       VideoAsset(
         uri = uri,
         displayName = displayName,

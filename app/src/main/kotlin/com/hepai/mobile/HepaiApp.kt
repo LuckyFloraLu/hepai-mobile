@@ -9,9 +9,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hepai.mobile.media.MediaRole
+import com.hepai.mobile.ui.align.AlignScreen
 import com.hepai.mobile.ui.home.HomeScreen
 import com.hepai.mobile.ui.import.ImportSheet
-import com.hepai.mobile.ui.preview.MediaPreviewScreen
 
 @Composable
 fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
@@ -37,20 +37,26 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
           onPickReference = { referencePicker.launch(videoOnlyRequest) },
           onPickPractice = { practicePicker.launch(videoOnlyRequest) },
           onDismiss = viewModel::closeImportSheet,
-          onConfirm = viewModel::startPreview,
+          onConfirm = viewModel::startAlign,
         )
       }
     }
 
-    AppScreen.Preview -> {
+    AppScreen.Align -> {
       val ready = viewModel.draft.ready
-      if (ready == null) {
+      val ranges = viewModel.alignRanges
+      if (ready == null || ranges == null) {
         LaunchedEffect(Unit) { viewModel.backToHome() }
       } else {
         BackHandler(onBack = viewModel::backToHome)
-        MediaPreviewScreen(
+        AlignScreen(
           reference = ready.reference,
           practice = ready.practice,
+          ranges = ranges,
+          referenceFrames = viewModel.frameStrips[MediaRole.Reference].orEmpty(),
+          practiceFrames = viewModel.frameStrips[MediaRole.Practice].orEmpty(),
+          onRangeChange = viewModel::updateRange,
+          onResetRanges = viewModel::resetRanges,
           onBack = viewModel::backToHome,
           onChangeMedia = viewModel::changeMedia,
         )

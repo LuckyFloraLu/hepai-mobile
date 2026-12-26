@@ -33,7 +33,7 @@
   <string name="slot_action_replace">更换</string>
   <string name="slot_reading">读取中</string>
   <string name="import_note">素材只在本机读取，不会上传。</string>
-  <string name="import_next">下一步 · 预览素材</string>
+  <string name="import_next">下一步 · 选择动作区间</string>
   <string name="import_error_unreadable">无法读取%1$s，请换一段视频试试</string>
   <string name="role_reference_full">参考视频</string>
   <string name="role_practice_full">跟跳原片</string>
@@ -41,15 +41,26 @@
 
   <string name="back">返回</string>
   <string name="unnamed_video">视频</string>
-  <string name="preview_title">素材预览</string>
-  <string name="preview_subtitle">参考与跟跳原片同步播放</string>
-  <string name="preview_change_media">更换素材</string>
-  <string name="preview_ready">素材已就绪</string>
-  <string name="preview_play">播放预览</string>
-  <string name="preview_pause">暂停预览</string>
-  <string name="preview_playing">正在预览</string>
-  <string name="preview_play_hint">两段素材同步起播 · 参考静音</string>
-  <string name="preview_error">视频无法播放，请更换素材</string>
   <string name="label_reference">参考</string>
   <string name="label_practice">原片</string>
+
+  <string name="align_title">对齐</string>
+  <string name="align_subtitle">选择动作对应的区间</string>
+  <string name="align_change_media">更换素材</string>
+  <string name="align_dock_title">对齐设置</string>
+  <string name="align_collapse">收起</string>
+  <string name="align_expand">展开</string>
+  <string name="align_reset">重置</string>
+  <string name="align_range_reference">参考区间</string>
+  <string name="align_range_practice">原片区间</string>
+  <string name="align_take_start">取起点</string>
+  <string name="align_take_end">取终点</string>
+  <string name="align_range_length">选区 %1$s</string>
+  <string name="align_time_range">%1$s – %2$s</string>
+  <string name="align_summary_pill">%1$s %2$s</string>
+  <string name="align_play_role">播放%1$s</string>
+  <string name="align_pause_role">暂停%1$s</string>
+  <string name="align_handle_start">调整%1$s起点</string>
+  <string name="align_handle_end">调整%1$s终点</string>
+  <string name="video_playback_error">视频无法播放，请更换素材</string>
 </resources>

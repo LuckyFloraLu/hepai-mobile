@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-这台 Mac 上环境已经配置完成，工程已构建通过，并已在模拟器上验证「系统选片 → Media3 双路预览」流程。如果要手动在另一台机器复现，按本文步骤操作即可。
+这台 Mac 上环境已经配置完成，工程已构建通过，并已在模拟器上验证「系统选片 → Media3 双路预览 → 对齐面板动作区间」流程。如果要手动在另一台机器复现，按本文步骤操作即可。
 
 当前已安装：
 
@@ -46,7 +46,8 @@ cd /Users/lishengxie/video-align/hepai-mobile
 | CMake | 3.31.6 | 原生库构建 |
 | Compose BOM | 2026.12.00 | Compose UI 1.13.1 / Material3 1.5.0 |
 | Kotlin / Compose compiler | 2.3.20 | AGP 9 内置 Kotlin；只额外应用 Compose compiler 插件 |
-| Media3 | 1.11.2 | 已接入预览（ExoPlayer + PlayerView）；transformer 待接入 |
+| Media3 | 1.11.2 | 已接入预览与对齐页（ExoPlayer + PlayerView）；transformer 待接入 |
+| JUnit | 4.13.2 | 区间约束与时间格式化单元测试 |
 | Lifecycle | 2.10.0 | viewmodel / runtime-compose |
 
 备注：
@@ -174,6 +175,14 @@ app/build/outputs/apk/debug/app-debug.apk
 
 如果依赖下载出现 TLS/超时，先重试一次；本机在下载失败一次后重试成功。需要更低并发时可加 `--max-workers=2`。
 
+纯逻辑单元测试：
+
+```sh
+./gradlew :app:testDebugUnitTest
+```
+
+当前 9 个测试（区间约束 5 个 + 时间格式化 4 个）全部通过。
+
 ## 6. 真机或模拟器
 
 真机：
@@ -191,8 +200,8 @@ app/build/outputs/apk/debug/app-debug.apk
 ## 7. 工程当前范围
 
 - 单模块 `:app`，Jetpack Compose + Material 3。
-- 已完成：首页、系统选片抽屉（Photo Picker，无存储权限）、Media3 双路预览。
-- 尚未开始：动作区间 / 对齐面板、项目持久化、成片编辑、导出、C++ 核心 / MediaPipe。
+- 已完成：首页、系统选片抽屉（Photo Picker，无存储权限）、Media3 双路预览、对齐面板的动作区间选择（缩略图条、逐路播放、把手 / 取点 / 重置）。
+- 尚未开始：对齐任务与参数、音频对齐 tab、项目持久化、成片编辑、导出、C++ 核心 / MediaPipe。
 - `compileSdk` 使用 `release(37) { minorApiLevel = 1 }`；`targetSdk = 36`，`minSdk = 28`。
 - AGP 9 默认开启 built-in Kotlin，因此工程不应用 `org.jetbrains.kotlin.android`；只应用 Android 应用插件和 Compose compiler 插件。
 - 版本目录里 Media3 1.11.2 已接入 `media3-common`、`media3-exoplayer`、`media3-ui`；`media3-ui-compose` 和 `media3-transformer` 还没有用。
@@ -200,7 +209,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ## 8. 已知事项
 
-- 当前没有连接真机；模拟器已在运行，装机验证过选片 → 预览。
+- 当前没有连接真机；模拟器已在运行，装机验证过选片 → 对齐面板动作区间。
 - Android Studio 已安装；命令行构建不需要 GUI。
 - 本机第一次加载依赖时出现过一次 TLS handshake / dependency download 失败，使用可复用的 Gradle 缓存重试后成功。若后续仍遇到，优先检查网络代理与重试，不要误改工程版本。
 - `:app:lintDebug` 曾在 configuration cache 锁处长时间卡住，没有拿到 lint 报告；如需 lint，先 `./gradlew --stop`，再试 `--no-configuration-cache` 并设置超时。构建和模拟器验证不受影响。

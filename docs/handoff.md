@@ -4,7 +4,7 @@
 
 ## 一句话现状
 
-合拍 Android 项目已完成**开发环境、Compose 工程骨架**，并在本次会话接入 **Media3 播放预览 + 系统选片入口**，跑通了首条业务流：**首页 → 底部选片抽屉 → 系统 Photo Picker 选两段视频 → Media3 双路预览**。业务后续（动作区间 / 对齐面板、项目持久化、成片编辑、导出、C++ 核心）尚未开始。
+合拍 Android 项目已完成**开发环境、Compose 工程骨架、系统选片入口、Media3 双路预览**，并在本轮把预览页升级为**对齐面板的「动作区间选择」**：真实视频的缩略图条、逐路播放、拖动区间把手、轨道定位、取起点 / 取终点、选区摘要、重置和底部抽屉收起都能用了。**对齐任务本身（开始对齐、模型对齐 / 区间等比、任务进度）、音频对齐 tab、项目持久化、成片编辑 / 导出、C++ 核心**还没开始。
 
 ## 项目信息
 
@@ -14,70 +14,80 @@
 - 现有旧工程：`/Users/lishengxie/video-align/hepai`（C++ core、桌面端、原型素材；不要修改旧 MotionCoach 源码）
 - 产品原型：`/Users/lishengxie/video-align/hepai/artifacts/prototypes/mobile-interaction/index.html`
   - 配套文件同目录：`preview.png`、`styles.css`、`app.js`、`README.md`
-  - 原型素材仅供设计评审，**没有打进 APK**；模拟器里另有测试视频。
-- 当前 Git 状态：`hepai-mobile` 已 `git init` 到 `main`，**还没有任何 commit**。
+  - 原型素材仅供设计评审，**没有打进 APK**；模拟器系统相册里另有测试视频。
+- 当前 Git 状态：`main` 已提交。初始 commit `45e10d9` 包含工程、选片与 Media3 预览；动作区间面板随后已作为第二个 commit 提交（用 `git log` 查看）。
 
-## 本次会话完成的内容
+## 已完成
 
-### 1. Media3 接入
+### 1. 工程、首页与系统选片
 
-- 依赖（`gradle/libs.versions.toml` + `app/build.gradle.kts`）：
-  - `media3-common`、`media3-exoplayer`、`media3-ui`，版本 **1.11.2**。
-  - `lifecycle-runtime-compose`、`lifecycle-viewmodel-compose`、`lifecycle-viewmodel-ktx`，版本 **2.10.0**（与工程的 lifecycle 传递版本对齐）。
-  - 版本目录里原有的 `media3-ui-compose`、`media3-transformer` 保留未用，供后续时间线 / 导出使用。
-- 预览页 `ui/preview/MediaPreviewScreen.kt`：
-  - 两路 `ExoPlayer` + `PlayerView`（通过 `AndroidView`）。
+- 单模块 `:app`，Kotlin + Jetpack Compose + Material 3。
+- 首页按原型重做：品牌头、Hero 渐变卡片（Canvas 曲线）、主按钮、标签、最近项目空状态。
+- 选片抽屉：Material3 `ModalBottomSheet`，两个槽位（参考 / 跟跳原片）各自调用 `ActivityResultContracts.PickVisualMedia()` 的 `VideoOnly`；不申请相册存储权限，Picker 不可用时由契约回退系统文档选择器。
+- `media/VideoMetadataLoader.kt`：读显示名、时长、宽高、旋转和首帧缩略图（API 29+ 优先 `ContentResolver.loadThumbnail`）；读不到时长或宽高就直接判为失败。
+- 抽屉使用 `rememberBottomSheetState(initialValue = Hidden, enabledValues = {Hidden, Expanded})`（Material3 1.5 中旧的 `rememberModalBottomSheetState` 已弃用）。
+- 选片抽屉的「下一步」文案已改为「下一步 · 选择动作区间」，直接进入对齐页。
+
+### 2. 对齐面板与动作区间（本轮重点）
+
+- 删除旧的 `ui/preview/MediaPreviewScreen.kt`，改为 `ui/align/AlignScreen.kt`。结构：顶部栏「对齐 / 选择动作对应的区间」+ 全屏预览 + 底部对齐设置抽屉。
+- 两路 `ExoPlayer` + `PlayerView`：
   - 跟跳原片全屏，参考视频右上角 84×149dp 圆角画中画；原片有声，参考静音。
-  - 点画面或底部圆形按钮同时播放 / 暂停两路；`repeatMode = REPEAT_MODE_ONE`。
-  - 进入后台（`ON_STOP`）时两路暂停；离开页面时移除 listener 并 `release()`。
-  - 原片准备完成前显示转圈；`Player.Listener` 的播放错误会显示错误提示。
-  - 用 `PlayerView.resizeMode = RESIZE_MODE_FIT`，不是原型的 `cover`。见下方「坑」。
+  - **逐路播放**：点主画面切换原片，点画中画切换参考，区间编辑器头部也各有一个播放键；进入后台时两路都暂停，离开页面时移除 listener 并 `release()`。
+  - 各自 `repeatMode = REPEAT_MODE_ONE`，播放头按 40ms 轮询更新；位置用 `State<Long>` 传给轨道，避免整页重组。
+  - 播放错误显示「视频无法播放，请更换素材」。
+- 区间编辑：
+  - `ui/align/AlignRanges.kt`：`ClipRange(startMs, endMs)`、`AlignRanges`、`clampRange`；最短选区 0.5 秒。
+  - `media/VideoFrameStripLoader.kt`：后台抽取 10 帧、每帧最大 160px，生成缩略图条；加载失败返回空列表，轨道会显示占位渐变。
+  - 轨道上用两端把手调整起点 / 终点；拖拽时用 `rememberUpdatedState` 保存手势开始时的区间基准，防止状态更新打断手势。
+  - 点缩略图条任意位置定位对应视频（约 40ms 后同步到时间状态）；「取起点 / 取终点」读取当前播放头位置写入选区，仍受 0.5 秒最短选区约束。
+  - 显示 `00:05.7 – 00:20.0`、选区和底部摘要；「重置」恢复整段；抽屉可收起 / 展开，收起后只剩标题栏。
+  - 当前播放头、正确性修复：把手被限制在轨道内，轨道内容左右各留 24dp，避免从屏幕边缘拖动时触发系统手势返回。
+- 状态：
+  - `HepaiViewModel` 持有 `alignRanges`、`frameStrips`、草稿和来源 URI。
+  - 同一组素材重新确认时保留区间和缩略图条；更换素材（URI 变化）时重置区间并重载缩略图条。
+  - 旋转屏幕不丢区间和缩略图条；进程重建没有持久化，会回到首页。
+- 抽屉底部的「对齐设置」目前只有区间编辑和摘要；**没有加「开始对齐」按钮和对齐参数**，这是下一步工作。
 
-### 2. 系统选片入口
+### 3. 测试
 
-- `HepaiApp.kt` 中为两个槽位各注册一个 `ActivityResultContracts.PickVisualMedia()`，请求类型 `VideoOnly`。
-- 不使用相册存储权限；Photo Picker 不可用时，Activity Result 契约会自动回退到系统文档选择器。
-- `ui/import/ImportSheet.kt`：Material3 `ModalBottomSheet` + 两个槽位卡片，显示缩略图、文件名、`00:20 · 360×640` 这类摘要、更换 / 读取中状态和读取失败提示。
-- 抽屉使用新的 `rememberBottomSheetState(initialValue = Hidden, enabledValues = {Hidden, Expanded})`；旧的 `rememberModalBottomSheetState` 在 Material3 1.5 已弃用。收起时先 `hide()` 再切状态，避免闪掉。
-- `HepaiViewModel.kt`：`screen`、`draft`、`isImportSheetOpen`、`failedRole` 用 Compose state 保存；读取元数据在 `Dispatchers.IO` 上做，按素材角色分别保留加载 Job。
-- `media/VideoMetadataLoader.kt`：用平台 `MediaMetadataRetriever` 读时长、宽高、旋转和首帧缩略图（API 29+ 优先 `ContentResolver.loadThumbnail`）；失败返回 `null`。显示名从 `OpenableColumns.DISPLAY_NAME` 读取，失败时回退。
-- `media/MediaFormatting.kt`：时长 / 分辨率 / 摘要格式化。
-- 读取到的视频 URI 与缩略图只存在 ViewModel 里；**旋转屏幕不丢**，**进程被杀后丢**（没有持久化）。
-- 选片抽屉关闭后重新打开、预览页点「更换素材」都会保留已有选择，方便更换单段素材。
-
-### 3. 首页与视觉
-
-- `ui/home/HomeScreen.kt` 按原型重做：品牌头、Hero 渐变卡片（曲线用 Canvas 画）、主按钮、标签、最近项目空状态和脚注。
-- 主题补充了 `surfaceContainer*` 等 Material3 色槽；品牌色集中在 `ui/theme/Theme.kt` 的 `HepaiColors`。
-- 新增矢量图标：`ic_play`、`ic_pause`、`ic_close`、`ic_chevron_left`、`ic_plus`、`ic_warning`。
+- 新增 JUnit 4.13.2 与 `app/src/test/kotlin/` 下 9 个纯逻辑测试：
+  - `AlignRangesTest`（5 个）：整段初始化、边界夹取、0.5 秒最短选区、极短视频、按角色更新。
+  - `MediaFormattingTest`（4 个）：十分之一秒时间文本、负数夹取、秒数格式、粗粒度时长。
 
 ## 已验证
 
-- `./gradlew :app:assembleDebug`：`BUILD SUCCESSFUL`，无 Kotlin 编译警告。
-- 模拟器 `Medium_Phone_API_37.0`：
-  - 首页 → 新建对齐项目 → 两个槽位分别打开系统 Photo Picker；
-  - 选择视频后缩略图、文件名、时长、分辨率显示正常，两个都选好后「下一步」启用；
-  - 进入预览页；点播放 / 暂停，两路 `ExoPlayer` 都正常起播 / 暂停，画面推进；日志无 `PlaybackException`；
-  - 返回首页、重新进入预览、重新打开选片抽屉，选择都保留；
-  - 旋转到横屏后仍停留在预览页且状态保留（布局按竖屏设计，横屏很挤，属于已知未优化项）；
-  - 模拟器上安装的是最新 debug APK。
-- **没有跑通 lint**：`:app:lintDebug` 在 `Calculating task graph` / configuration cache 锁处卡了很久，最后停掉。不要把它当成验证门槛；需要 lint 时先 `./gradlew --stop`，再试 `./gradlew :app:lintDebug --no-configuration-cache`，并设好超时。
-- 没有单元测试 / UI 自动化测试。
+- 最终 `./gradlew :app:assembleDebug`：`BUILD SUCCESSFUL`，无 Kotlin 编译警告。
+- `./gradlew :app:testDebugUnitTest`：9 个测试全部通过（5 + 4）。
+- 模拟器 `Medium_Phone_API_37.0` 上实测：
+  - 选片 → 对齐页，两段缩略图条正常显示；
+  - 点主画面只播放原片，点画中画只播放参考；两个编辑器的播放图标和播放头随之更新；
+  - 拖动参考起点把手、终点把手，区间时间、选区时长和摘要同步更新；
+  - 点原片缩略图条定位后「取起点」，得到 10.0–20.0；「取终点」也可用；
+  - 「重置」恢复两段整段；「收起 / 展开」正常；
+  - 点「更换素材」回到选片抽屉，直接「下一步」返回对齐页时区间保留；换成不同素材时会重置（代码路径已实现）；
+  - 旋转横屏再回竖屏，参考区间仍在；
+  - `logcat` 未见 `PlaybackException` / FATAL。
+- 没有跑通 lint：`:app:lintDebug` 之前在 configuration cache 锁处卡住，被停掉。需要 lint 时先 `./gradlew --stop`，再用 `--no-configuration-cache` 并设超时。
+- 没有 UI 自动化测试，也没有真机验证；横屏布局很挤，未做专门优化。
 
-截图（本次会话末尾重新截的）：
+当前本地截图（`artifacts/` 在 `.gitignore` 里，不会被提交）：
 
 - `artifacts/app-on-emulator.png`：首页
-- `artifacts/app-import-sheet.png`：两段素材已选中的选片抽屉
-- `artifacts/app-preview.png`：Media3 预览播放中
+- `artifacts/app-import-sheet.png`：选片抽屉（两段已选）
+- `artifacts/app-align.png`：对齐页，参考区间 4.9–20.0、原片区间 10.0–20.0
 
 ## 关键实现说明与踩过的坑
 
-- **`PlayerView` + `SurfaceView` 的 ZOOM 会溢出到顶部栏**：最初用 `RESIZE_MODE_ZOOM`（跟原型的 `object-fit: cover` 一致），SurfaceView 按视频比例放大后超出预览区域，视频画面盖住了顶部「素材预览」栏（UI 树里文字还在，但被 Surface 盖住）。改成 `RESIZE_MODE_FIT` 后正常。后续如果要恢复 cover：考虑 `media3-ui-compose` 的 `PlayerSurface` + TextureView，或者在 Compose 层真正裁剪；不要直接改回 ZOOM。
-- 预览页把主画面和画中画做成两个独立播放器，分别循环；**时长不同时会各自循环、逐渐错位**。这只是一个素材预览，不是最终对齐播放器；做对齐面板时要用统一播放头 / 时间轴。
-- Photo Picker 返回的 URI 目前只在本次 Activity/进程内可用，没有调用 `takePersistableUriPermission`，也没有复制文件进应用存储。做项目持久化时，应优先把素材复制进 app 内部存储（或至少在会话结束后仍能访问的方式），不能直接把临时 URI 存进项目文件。
-- 选片抽屉的「下一步」是 `hide()` 动画结束后再切屏；改这块时注意 composable 被提前移除会让协程取消、回调不触发。
-- `HepaiViewModel` 持有草稿和缩略图，屏幕旋转会重建 Activity 但 ViewModel 保留；进程重建没有 `SavedStateHandle` 或项目持久化，会回到首页。
-- 首页「最近项目」目前是静态空状态，数量固定 0，不是真实项目库。
+- **`PlayerView` + `SurfaceView` 的 ZOOM 会溢出到顶部栏**：最初用 `RESIZE_MODE_ZOOM`，SurfaceView 放大后超出预览区域，视频盖住顶部栏；现在统一用 `RESIZE_MODE_FIT`。如果以后要恢复 cover，考虑 `media3-ui-compose` 的 `PlayerSurface` + TextureView，或在 Compose 层真正裁剪。
+- **两路播放器仍是独立播放 / 独立循环**，没有统一播放头；时长不同时会逐渐错位。做对齐任务和成片同步时必须重做时钟。
+- **区间把手不要贴屏幕边缘**：之前把手中心在轨道两端时，从屏幕左缘附近起手拖动会被系统「返回」手势吃掉。现在轨道左右保留 24dp，并把把手限制在轨道宽度内；调窄 padding 时注意保留这个安全距离。
+- 拖拽把手时不要用会变化的 `range` 作为 `pointerInput` key，否则每次状态更新都会重启手势；当前做法是在手势开始时保存 `baseRange`，并累加 `dragAmount`。
+- 选片抽屉的「下一步」是 `hide()` 动画结束后再切屏；如果提前移除 composable，协程会取消、回调不会触发。
+- Photo Picker 返回的 URI 目前只在本次 Activity / 进程内可用，没有 `takePersistableUriPermission`，也没有复制进应用存储；做项目持久化时优先复制素材。
+- `HepaiViewModel` 的草稿、区间、缩略图条都只在内存里；没有项目列表、自动保存或撤销 / 重做。
+- 首页「最近项目」仍是静态空状态，数量固定 0。
+- 缩略图条用平台 `MediaMetadataRetriever` 串行抽帧，视频很长时会花一些时间；当前在进入对齐页时异步加载，不阻塞界面。
 
 ## 用户当前偏好与约束
 
@@ -90,16 +100,13 @@
 
 ## 下一步建议
 
-1. **对齐面板 / 动作区间**：把预览页扩展为原型的「对齐」页。至少需要：
-   - 统一时间轴和播放头（两路同步），区间起止把手、缩略图条、取起点 / 取终点；
-   - 底部设置抽屉（视频对齐 / 音频对齐两个 tab 先做视频 tab）；
-   - 现在的两路独立 `ExoPlayer` 可以直接复用，但同步逻辑要重做。
-2. **项目状态与持久化**：项目列表、自动保存、撤销 / 重做、把素材复制到应用存储；`HepaiViewModel` 目前只是本次新建流程的临时状态，可在这里改用仓库层 + `SavedStateHandle` / DataStore / 项目 JSON。
-3. **音频对齐 tab**：参考音频固定、原片波形可拖动、结果只读、代入视频区间；试听可用 Media3 播放音频，同步对听需要统一播放头。
+1. **对齐任务与参数**：先补对齐页底部的「开始对齐」和原型里的「模型对齐 / 区间等比」「流畅优先」「高级参数」。真实对齐引擎尚未接入；需要决定先用明确标注的占位任务，还是直接等 C++ / MediaPipe。任务状态最好独立于界面，预留取消和重试。
+2. **音频对齐 tab**：参考音频固定、原片波形整体偏移、结果只读、代入视频区间；波形可以用 MediaExtractor / 平台解码生成。需要先定是否需要全局播放头。
+3. **项目状态与持久化**：项目列表、自动保存、撤销 / 重做、把素材复制到应用存储；`HepaiViewModel` 目前是本次新建流程的临时状态，适合换成仓库层 + `SavedStateHandle` / DataStore / 项目 JSON。
 4. **成片编辑 / 配乐 / 对比 / 导出**：Media3 Transformer 已预留；导出前要定混音和编码规格。
-5. **C++ 核心 / MediaPipe**：NDK r30、CMake 已装。这是大块工作，应单独拆任务并补原生层接口和测试。
-6. **测试**：补 `formatDuration`、选片草稿状态等纯逻辑单元测试；在有真机后补 instrumentation / UI 测试，尤其是 Photo Picker 回调和播放器生命周期。
-7. **Git**：仍然没有初始 commit。是否提交由用户决定。
+5. **C++ 核心 / MediaPipe**：NDK r30、CMake 已装。姿态检测 / 对齐算法的移植工作量大，应单独拆任务并补原生层接口与测试。
+6. **测试**：继续补选片草稿、缩略图条加载失败、播放错误等纯逻辑测试；有真机后补 instrumented / UI 测试（Photo Picker 回调、播放器生命周期、手势拖动）。
+7. **体验细节**：两路视频独立播放时，是否需要统一播放头；横屏 / 平板布局；对齐页是否要保留「返回首页」之外的回看路径。
 
 ## 常用命令
 
@@ -112,6 +119,9 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:
 # 构建
 cd /Users/lishengxie/video-align/hepai-mobile
 ./gradlew :app:assembleDebug
+
+# 单元测试
+./gradlew :app:testDebugUnitTest
 
 # 模拟器（当前已有 AVD）
 emulator -avd Medium_Phone_API_37.0 -no-boot-anim -no-snapshot-save -gpu auto
@@ -130,9 +140,11 @@ adb -s emulator-5554 emu kill
 - `docs/environment.md`：环境安装步骤与手工复现说明
 - `app/build.gradle.kts`、`gradle/libs.versions.toml`：依赖与版本
 - `app/src/main/kotlin/com/hepai/mobile/HepaiApp.kt`：页面切换、Photo Picker launcher
-- `app/src/main/kotlin/com/hepai/mobile/HepaiViewModel.kt`：本次新建流程状态
-- `app/src/main/kotlin/com/hepai/mobile/media/VideoMetadataLoader.kt`：元数据与缩略图
+- `app/src/main/kotlin/com/hepai/mobile/HepaiViewModel.kt`：草稿、区间、缩略图条
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignScreen.kt`：对齐页、逐路播放、区间编辑器、抽屉
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignRanges.kt`：区间模型与最短选区约束
+- `app/src/main/kotlin/com/hepai/mobile/media/VideoFrameStripLoader.kt`：缩略图条抽帧
 - `app/src/main/kotlin/com/hepai/mobile/ui/import/ImportSheet.kt`：选片抽屉
-- `app/src/main/kotlin/com/hepai/mobile/ui/preview/MediaPreviewScreen.kt`：Media3 双路预览
 - `app/src/main/kotlin/com/hepai/mobile/ui/home/HomeScreen.kt`：首页
 - `app/src/main/kotlin/com/hepai/mobile/ui/theme/Theme.kt`：配色
+- `app/src/test/kotlin/`：单元测试
