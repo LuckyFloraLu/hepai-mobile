@@ -32,7 +32,7 @@ internal object AlignmentEngine {
     practiceEndMs: Long,
     fps: Int = 10,
     mirror: String = "no",
-    onProgress: (String, Float) -> Unit = { _, _ -> },
+    onProgress: (AlignmentStage, Float) -> Unit = { _, _ -> },
   ): EngineRunResult {
     require(fps == 5 || fps == 10 || fps == 15) { "姿态采样率必须是 5/10/15 fps" }
     require(mirror == "no" || mirror == "yes" || mirror == "auto") { "镜像参数无效" }
@@ -51,23 +51,23 @@ internal object AlignmentEngine {
     val appContext = context.applicationContext
     val started = SystemClock.elapsedRealtime()
 
-    onProgress("提取参考姿态", 0f)
+    onProgress(AlignmentStage.ReferencePose, 0f)
     val referenceStarted = SystemClock.elapsedRealtime()
     val reference =
       PoseExtractor.extract(appContext, referenceUri, referenceStartMs, referenceEndMs, fps) {
-        fraction -> onProgress("提取参考姿态", fraction * 0.35f)
+        fraction -> onProgress(AlignmentStage.ReferencePose, fraction * 0.35f)
       }
     val referencePoseMs = SystemClock.elapsedRealtime() - referenceStarted
 
-    onProgress("提取跟跳姿态", 0.35f)
+    onProgress(AlignmentStage.PracticePose, 0.35f)
     val practiceStarted = SystemClock.elapsedRealtime()
     val practice =
       PoseExtractor.extract(appContext, practiceUri, practiceStartMs, practiceEndMs, fps) {
-        fraction -> onProgress("提取跟跳姿态", 0.35f + fraction * 0.35f)
+        fraction -> onProgress(AlignmentStage.PracticePose, 0.35f + fraction * 0.35f)
       }
     val practicePoseMs = SystemClock.elapsedRealtime() - practiceStarted
 
-    onProgress("计算动作映射", 0.75f)
+    onProgress(AlignmentStage.Match, 0.75f)
     val alignStarted = SystemClock.elapsedRealtime()
     val output =
       withContext(Dispatchers.Default) {
@@ -87,7 +87,7 @@ internal object AlignmentEngine {
         )
       }
     val nativeAlignMs = SystemClock.elapsedRealtime() - alignStarted
-    onProgress("完成", 1f)
+    onProgress(AlignmentStage.Match, 1f)
 
     return EngineRunResult(
       outputJson = output,

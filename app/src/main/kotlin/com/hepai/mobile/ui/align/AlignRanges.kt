@@ -38,6 +38,28 @@ data class AlignRanges(
   }
 }
 
+/**
+ * “再练一次”的选区规则：示范没换就保留示范选区，只把我的视频重置为整段；
+ * 换了示范则两边都从整段开始。对齐设置由调用方另行保留。
+ */
+fun repeatedPracticeRanges(
+  previous: AlignRanges?,
+  referenceUnchanged: Boolean,
+  referenceDurationMs: Long,
+  practiceDurationMs: Long,
+): AlignRanges {
+  val reference =
+    if (referenceUnchanged && previous != null) {
+      clampRange(previous.reference.startMs, previous.reference.endMs, referenceDurationMs)
+    } else {
+      ClipRange(0L, referenceDurationMs.coerceAtLeast(0L))
+    }
+  return AlignRanges(
+    reference = reference,
+    practice = ClipRange(0L, practiceDurationMs.coerceAtLeast(0L)),
+  )
+}
+
 /** 把任意输入夹到 [0, duration]，并保证选区不短于 0.5 秒。 */
 fun clampRange(startMs: Long, endMs: Long, durationMs: Long): ClipRange {
   val duration = durationMs.coerceAtLeast(0L)

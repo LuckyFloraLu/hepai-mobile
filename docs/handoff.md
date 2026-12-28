@@ -1,10 +1,47 @@
 # hepai-mobile 交接（新会话入口）
 
-更新时间：2026-12-26。新会话先读本文件，再读 [README.md](../README.md)、[docs/environment.md](environment.md) 和 [docs/lumo-ui.md](lumo-ui.md)。
+更新时间：2026-12-27。新会话先读本文件，再读 [README.md](../README.md)、[docs/environment.md](environment.md) 和 [docs/lumo-ui.md](lumo-ui.md)。
 
 ## 一句话现状
 
-合拍 Android 已打通**首页 → 系统选片 → 对齐工作台 → 模型对齐任务**的完整链路：对齐页有可缩放、可横向滑动的时间线、固定刻度定位、独立视频区间、真实音频辅助轴、可拖动小窗预览和共享播放头；`AlignmentEngine` 已接到「开始对齐」，带参数、进度、取消和结果抽屉；模型对齐默认使用桌面同款 HiGHS「流畅优先」平滑，也可切到精确对齐。页面已接入 Lumo UI 的组件与主题（保留 Hepai 品牌色）。**模型映射回写预览 / 时间线、项目持久化、成片编辑 / 导出**还没做。
+合拍 Android 已打通**首页 → 系统选片 → 对齐工作台 → 模型对齐任务 → 效果对比 → 保存作品（演示）→ 再练一次**的完整原型流程：对齐页有可缩放、可横向滑动的时间线、固定刻度定位、独立视频区间、真实音频辅助轴、可拖动小窗预览和共享播放头；`AlignmentEngine` 已接到「开始对齐」，带参数、进度、取消和结果；效果对比页用模型时间映射实时变速预览原片，并补齐配乐、并排对比、详情、导出演示、完成页分享和再练一次。页面已接入 Lumo UI 的组件与主题（保留 Hepai 品牌色）。**真实编码导出 / 混音、分享、项目持久化**和“把映射回写到工作台时间线”还没做。
+
+
+## 2026-12-27 深夜：原型第 5–7 页（结果 / 导出 / 再练一次）
+
+- 用户要求实现浏览器原型第 5、6、7 页及相关功能。原型对应：5「效果对比」、6「保存作品（导出规格 + 进度）」、7「再练一次（完成页）」。
+- 导航：`AppScreen` 增加 `Result / Export / Done`。模型对齐完成或从工作台「查看」都不会再弹旧的结果抽屉，而是进入结果页；效果页的「详情」抽屉复用 `ModelAlignmentResultContent`。
+- 结果页（`ui/result/ResultScreen.kt`）：
+  - 复用 `AlignPreview`，增加 `compare`（并排）和 `onHoldStart / onHoldEnd`（长按原片），标签可传「原片 / 对齐后」。
+  - 两个 ExoPlayer 都关掉自动 audio focus 管理（`handleAudioFocus=false`）并手动音量；否则两路请求音频焦点会互相暂停，页面时间线会卡在 0。
+  - 新增 `AlignmentPreviewMap`：模型毫秒时间映射 → 原片播放器变速曲线；参考播放器是母钟，原片播放器按映射变速并在偏差 >140ms 时纠正。可切原片（1×）、对齐后（映射）、并排、长按看原片。
+  - 配乐抽屉可切示范原声 / 我的原声 / 静音 + 音量 + 试听；打开抽屉会暂停，试听复用结果播放器。详情、导出规格、配乐都用 Material 3 底部抽屉。
+  - 底部工具为「对比 / 配乐 / 调整 / 详情 / 保存」；调整或返回回到工作台并保留结果。结果失效时自动退回工作台。
+- 导出（`ui/export/ExportScreen.kt`，演示）：规格抽屉（缩略图、时长、画幅、720p/1080p/4K、当前配乐、演示说明）→ 全屏阶段进度（合成视频 / 混合音轨 / 保存到相册）→ 完成。ViewModel 管进度和阶段，旋转不丢；取消 / 系统返回均先确认，确认后回结果页。**没有 Media3 Transformer 编码、没有写 MediaStore**。
+- 完成页（`ui/export/DoneScreen.kt`）：封面、已保存到相册（标注模拟导出）、首页 / 分享 / 再练一次；分享抽屉选择任意项只提示“已演示分享流程”，不发 Intent。
+- 再练一次：`ImportSheetMode` 增加 `Again`；选片抽屉预填示范、标题「再练一次」、说明沿用示范与设置。确认后通过 `repeatedPracticeRanges` 保留示范区间（示范未换时）、重置我的视频区间 / 偏移 / 结果 / 导出，保留对齐设置、配乐选择和导出规格；选片抽屉取消不会改完成页。
+- 保持文档诚实：结果页的「对齐后」是实时变速预览（不是编码成片）；导出和分享仍是原型演示。完成页标题沿用原型「已保存到相册」，同时在下方明确写「演示流程不会真的写入相册」。
+- 验证：`testDebugUnitTest` 33 个通过（新增 `AlignmentPreviewMapTest` 4 个、`AlignRangesTest` 的再练一次规则 3 个）；`lintDebug` 通过。模拟器用 Photo Picker 推入 3 秒引擎夹具实测：选片 → 对齐 3 秒 → 自动进结果页 → 原片 / 对齐后、并排、配乐试听、详情、保存规格、导出进度、完成页分享抽屉、再练一次预填示范；“再练一次”后确认进入工作台。结果页自动播放、暂停/继续和进度均正常。
+- 最新本地截图：`artifacts/result-flow-03-result.png`（结果页）、`result-flow-08-music.png`（配乐抽屉）、`result-flow-10-export-sheet.png`（导出规格）、`result-flow-11-export-progress.png`（导出进度）、`result-flow-12-done.png`（完成页）、`result-flow-19-share-sheet.png`（分享抽屉）、`result-flow-13-again-sheet.png`（再练一次）。
+- ABI 拆分：`app/build.gradle.kts` 增加 `splits.abi`（arm64-v8a / armeabi-v7a / x86_64，`isUniversalApk=false`），移除 `defaultConfig.ndk.abiFilters`（AGP 不允许两处同时设置）。产物在 `app/build/outputs/apk/debug/`：`app-arm64-v8a-debug.apk` 79MB、`app-armeabi-v7a-debug.apk` 73MB、`app-x86_64-debug.apk` 83MB；模拟器已安装 arm64-v8a 版本并验证首页。dex 46MB、模型 8MB、原生库按 ABI 21.5/15.5/25.9MB 的基本体积结构不变；后续压缩空间主要在 R8。
+
+
+## 2026-12-27 晚：按 `artifacts/Hepai.html` 对齐视觉（最新一轮）
+
+- 用户要求 app 前端参考 `artifacts/Hepai.html`（桌面原型 `../hepai/artifacts/prototypes/mobile-interaction/index.html` 的本地快照）调整；这一轮以**视觉对齐**为主，没有引入新功能。
+- 首页恢复设计稿的舞蹈主视觉、大标题「跟上每一拍」、荧光绿「开始合拍」、「体验示例」、最近练习；「本机处理」改成盾牌图标胶囊；「最近练习」空态改成缩略图 + 文案 + 「新建」胶囊的裸列表行，不再用大卡片。
+- 全局颜色向设计稿收敛：背景 `#0B0C0F`、面板 `#15161A`、卡片/surface `#1A1B20`、荧光绿 `#CEFA56`、弱文字 `#A5A6AE`；Lumo `DarkColors` 与 Material 3 配色同步。
+- 弹层标题右侧关闭按钮改成设计稿的 32dp 圆形浅底 + 18dp 图标；选片卡片圆角 17dp、缩略图 65×76dp、空位虚线边框；底部主操作禁用态改为设计稿的 38% 荧光绿；导入下一步按钮带右箭头。
+- 视频轨：区间标题改成白色 13sp + 角色色圆点，选区把手改为设计稿的彩色宽把手（中间深色细条）；预览视频画面继续显示「我的视频」/「示范」标签，音频辅助 sheet 的两条波形标题不带圆点。
+- 对齐设置两个模式采用设计稿描述：「减少突然变速，让动作更连贯」「更严格地贴合示范的动作时机」；「高级」改为「高级设置」。
+- 第二轮按用户反馈精简：对齐设置折叠态只保留两张模式卡、「高级设置」和底部操作；移出分析区间、复用说明、高级摘要和所有辅助小字；镜像方向 / 采样率改成设计稿的透明选项按钮（未选深灰底、选中荧光绿边和文字）；底部「恢复默认」加重置图标。
+- 速度范围改成单滑块 ±N%：范围 ±5%–±50%（步进 5%），滑块 10 → `90% – 110%`，默认 20 → `80% – 120%`；速度变化上限 Slider 保留。用户确认按原型的 ± 映射，不采用只放慢的 90%–100% 版本。
+- 对齐设置和音频辅助的间距按原型收紧：标题 / 关闭按钮居中、模式卡间距 12、模式卡到高级设置 12、内容到操作区 18；弹层操作区左右 20、工作台底栏保留原型 18；选项胶囊 14sp、48dp 命中区。
+- 音频辅助 sheet 再次按原型对齐：波形标题 15sp 粗体、波形轨道 12dp 间距、`0.00 s` / `20.00 秒` 格式、±0.05s 胶囊样式、重置图标、14sp 说明文字；去掉音频 sheet 的播放头线。
+- 修复音频拖动时两段波形一起缩放：音频 sheet 改用**示范片段时长**作为固定时间轴，练习波形只按 offset 平移并在边缘裁切；`audioAxisPlacement` + `audioSheetTimeline` 有单元测试覆盖。
+- 所有 Lumo Slider 的默认滑块改为白色、活动滑轨荧光绿、非活动滑轨浅灰，贴近原型 range input。
+- 最新本地截图：`artifacts/design-final-home.png`、`design-final-import.png`、`design-final-align.png`、`design-final-settings.png`、`design-final-audio.png`、`design-final-progress.png`、`design-final-result.png`、`design-final-settings-expanded.png`、`design-final-audio-dragged.png`；200% 字号首页为 `design-final-home-font200.png`（`artifacts/` 不提交）。
+- 与本文后面旧描述冲突时，以本节和代码为准，特别是：首页 Hero 重新保留、预览会显示「我的视频/示范」标签、选片与工作台的显示名称为「示范视频/我的视频」「自然流畅/紧跟示范」。
 
 ## 项目信息
 
@@ -13,6 +50,7 @@
 - 应用名：合拍
 - 桌面参考 / 旧工程：`/Users/lishengxie/video-align/hepai`（C++ core、桌面端、原型素材；不要修改旧 MotionCoach 源码）
 - 产品原型：`/Users/lishengxie/video-align/hepai/artifacts/prototypes/mobile-interaction/index.html`
+- 本地设计稿快照：`/Users/lishengxie/video-align/hepai-mobile/artifacts/Hepai.html`（不提交）
 - 当前 Git 状态：`main` 上已有初始工程、Media3 预览、动作区间面板、「MediaPipe + C++ 核心」最小引擎（`56b063d`）、上一轮对齐工作台 / 模型对齐（`d814f47`）；本轮 Lumo UI、可滑动时间线和 HiGHS 流畅对齐在最新提交中，最新 commit 以 `git log` 为准。
 - 测试素材：模拟器相册里有 20 秒测试视频（ID 23/24 等），另有临时推入的 `engine-reference.mp4` / `engine-practice.mp4`（3 秒，androidTest 夹具）；这些都**没有打进 APK**。
 
@@ -21,8 +59,8 @@
 ### 1. 工程、首页与系统选片
 
 - 单模块 `:app`，Kotlin + Jetpack Compose + Material 3。
-- 首页按原型：品牌头、Hero 渐变卡片、主按钮、标签、最近项目空状态。主按钮、最近项目卡片已换成 Lumo 组件；Hero 渐变和标签保留原品牌实现。
-- 选片抽屉：Material3 `ModalBottomSheet`，两个槽位（参考 / 跟跳原片）调用 `ActivityResultContracts.PickVisualMedia()` 的 `VideoOnly`，不申请相册存储权限，系统 Photo Picker 不可用时回退文档选择器。素材卡片、关闭按钮、下一步主按钮已换成 Lumo 组件。
+- 首页：以 `Hepai.html` 设计稿为准，保留舞蹈主视觉、主按钮、体验示例、最近练习空态行和「继续上次对齐」入口；有草稿时新建先确认。（2026-12-27 晚设计稿对齐覆盖了此前“移除 Hero”的结论。）
+- 选片抽屉：Material3 `ModalBottomSheet`，两个槽位（参考 / 跟跳原片）调用 `ActivityResultContracts.PickVisualMedia()` 的 `VideoOnly`，不申请相册存储权限，系统 Photo Picker 不可用时回退文档选择器。抽屉放在 `HepaiApp` 根层（新建 / 更换素材共用），编辑 `importDraft` 副本；取消 / 返回不提交。素材卡片、关闭按钮、下一步主按钮已换成 Lumo 组件。
 - `media/VideoMetadataLoader.kt`：读显示名、时长、宽高、旋转和首帧缩略图（API 29+ 优先 `ContentResolver.loadThumbnail`）；读不到时长或宽高直接失败。
 - Photo Picker 返回的 URI 只在当前进程内可用，没有持久化权限，也没有复制进应用存储。
 
@@ -31,10 +69,10 @@
 - 使用 [nomanr/lumo-ui](https://github.com/nomanr/lumo-ui) 的 Gradle 插件 `com.nomanr.plugin.lumo` **1.2.5** 生成组件源码；Lumo UI 不是运行时依赖。
 - 配置在根目录 `lumo.properties`：`ThemeName=HepaiLumoTheme`、`ComponentsDir=app/src/main/kotlin/com/hepai/mobile/ui/lumo`、`PackageName=com.hepai.mobile.ui.lumo`、`KotlinMultiplatform=false`。
 - 已生成：Theme / Color / Typography、Button、Surface、Text、Card、Chip、Slider、ProgressIndicators、IconButton 及 foundation 文件。运行时 `com.nomanr:composables` 1.1.0 提供 Slider 滑块实现；`material-ripple` 由 Compose BOM 管理。
-- 主题 `HepaiLumoTheme` 使用 Hepai 暗色令牌（背景 `#07080A`、面板 `#0D0F13`、primary `#C9F36A`、onPrimary `#0B1008`）。`HepaiTheme` 把 Lumo 主题放外层、Material 3 主题放内层。
+- 主题 `HepaiLumoTheme` 使用 Hepai 暗色令牌（背景 `#0B0C0F`、surface/卡片 `#1A1B20`、面板 `#15161A`、primary `#CEFA56`、onPrimary `#0B1008`）。`HepaiTheme` 把 Lumo 主题放外层、Material 3 主题放内层。
 - 生成后手动调整：`Theme.kt` 移除全局 `LocalTextStyle` 覆盖（否则 Lumo 的 16sp/24sp body 样式会影响尚未迁移的 Material 3 文案），修正深色下文字选择手柄颜色；`Color.kt` 的 `DarkColors` 换成品牌色。
-- 已用 Lumo 的位置：`HepaiPrimaryButton`、对齐页返回（IconButton）/ 换素材（PrimaryGhost Button）、底部参数（outlined Button）/ 开始对齐、参数选项 Chip、时间线缩放 Slider、对齐进度条和加载转圈、首页最近项目卡片、选片素材卡片、结果映射曲线卡片、选片关闭按钮。
-- 弹层仍使用 Material 3 `ModalBottomSheet`，自定义顶栏、播放按钮、Hero 卡片和大段文案保留原实现，尚未全部迁移。完整说明、生成命令和许可文件见 [docs/lumo-ui.md](lumo-ui.md) 与 `docs/licenses/`。
+- 已用 Lumo 的位置：`HepaiPrimaryButton`、对齐页返回（IconButton）/ 换素材（Ghost 文本按钮包装）、底部对齐选项（outlined Button）/ 开始对齐、参数选项 Chip、时间线缩放 Slider、对齐进度条和加载转圈、选片素材卡片、结果映射曲线卡片、弹层关闭按钮。Lumo Button 最小高度和 IconButton 命中尺寸已统一到 48dp；弹层选项 Chip 由公共 `HepaiOptionPill` 包装并加高到 48dp。
+- 弹层仍使用 Material 3 `ModalBottomSheet`，自定义顶栏、播放按钮和大段文案保留原实现，尚未全部迁移。完整说明、生成命令和许可文件见 [docs/lumo-ui.md](lumo-ui.md) 与 `docs/licenses/`。
 
 ### 3. 对齐工作台（Lumo + 可滑动时间线）
 
@@ -44,7 +82,8 @@
 - `ui/align/AlignPreview.kt`：主画面 + 可拖动小窗、点击交换显示顺序、预览播放 / 换位手势。
 - `ui/align/AlignTimeline.kt`：两段视频轨、独立区间把手、固定刻度条、Lumo 缩放 Slider。
 - `ui/align/AlignAudioAxis.kt`：音频轴、图例、波形、原片音频拖动。
-- `ui/align/AlignModelSheets.kt`：对齐参数抽屉、进度 / 结果抽屉、映射曲线。
+- `ui/align/AlignModelSheets.kt`：对齐参数抽屉、进度 / 失败抽屉、取消确认与阶段列表。
+- `ui/align/AlignResultContent.kt`：结果摘要、警告、映射曲线、技术详情。
 - `ui/align/AudioAlignment.kt`：音频偏移吸附 / 边界 / 重叠窗口 / 共同时间线几何。
 - `ui/align/AlignRanges.kt`：独立选区模型与最短选区约束（0.5 秒）。
 
@@ -53,7 +92,7 @@
 - **预览**：
   - 跟跳原片是主画面；参考视频以 92×164dp 上限、按素材比例缩放的圆角小窗浮在主画面上方，默认右上角。
   - 拖动小窗可在预览区域内移动；点击小窗（或其右上角的双向箭头提示）交换两个视频的显示顺序；显示顺序只影响画面，不改变参考 / 原片的音频和引擎角色。
-  - 预览不显示「原片 / 参考」文字标签；原片有声、参考静音。
+  - 预览主画面和小窗显示「我的视频」/「示范」标签；原片有声、参考静音。
   - 两路都使用 `TextureView`，用 Z 轴保证主画面、小窗、手势层、播放 / 错误提示叠放正确；点击主画面非小窗区域播放 / 暂停。
   - 不再有全屏半透明叠加、透明度滑杆和「叠加 / 画中画」切换。用户最新确认：**只保留小窗浮在主画面之上这一种**。
 - **共同时间线**：
@@ -71,22 +110,25 @@
   - 原片音频拖动时，原片视频轨、原片波形和预览一起按偏移移动；拖动会暂停播放，结束后不自动恢复。
   - 音频偏移不再调用旧的 `withAudioStarts`；参考音频 / 原片音频的视觉位置、播放头线和视频轨统一使用共同时间线。
 - **对齐设置抽屉**：
-  - 头部：共享播放键、预览进度、重置、收起 / 展开。
-  - 中部：Lumo 缩放 Slider、固定刻度条、两条视频轨、音频轴、提示；最大高度 360dp，纵向可滚动。轨道 / 波形高度压到 34dp / 32dp，让常规 20 秒素材的音频区域也能完整看到。
-  - 底部始终显示「参数」（Lumo outlined）和「开始对齐」，收起时仍可见；页面默认展开。
-  - 重置按钮会重置两段选区和音频偏移；音频轴里的「复位」只重置音频偏移。
+  - 头部：共享播放键、预览进度、重置、收起 / 展开；标题为「轨道与预览」。
+  - 中部：Lumo 缩放 Slider、固定刻度条、两条视频轨、音频轴、提示；最大高度 360dp，纵向可滚动。轨道 / 波形已加高到 48dp 触控目标，常规 20 秒素材的内容可能需要在抽屉内纵向滚动。
+  - 底部始终显示「对齐选项」（Lumo outlined）和主按钮，收起时仍可见；页面默认展开。已有结果时主按钮为「重新对齐」。
+  - 重置按钮会先确认，再重置两段选区和音频偏移，不改变对齐参数；音频轴里的「复位」只重置音频偏移。−/+ 按钮按 50ms 调整偏移。
+  - 结果状态条在操作区上方：`上次结果已生成 · 查看` 或 `设置已修改，需要重新对齐`。改区间 / 素材 / 采样率 / 镜像 / 时序参数会令结果失效；改音频偏移不会。
+  - 小窗右上角的交换图标变成 48dp 可点击按钮；播放键、刻度尺、把手、轨道拖拽区和 Dock 文本操作均有 48dp 命中区，并有读屏自定义动作。
 - **播放**：共享播放 / 暂停；生命周期 `ON_STOP` 时暂停；离开页面释放两路播放器。
 
 ### 4. 模型对齐
 
 - `engine/ModelAlignmentResult.kt`：结果数据模型（含原始 / 有效 mapping、timing 模式 / 策略 / 统计）和 JSON 解析；`engine/ModelTiming.kt`：timing 模式 / 策略数据类、校验和 JNI 平滑包装；`HepaiViewModel` 持有 `ModelAlignmentState`（`Idle / Running / Completed / Failed`）、任务 Job、运行 token、主线程 Handler 和原始模型结果缓存。
 - 交互链路：
-  - 参数抽屉：采样率 5/10/15 fps、镜像 自动 / 同侧 / 镜像、对齐模式 `流畅优先 / 精确对齐`（默认流畅优先），均用 Lumo Chip；默认 10fps / 自动。
-  - 流畅优先下显示速度范围（Lumo RangeSlider，10%–300%，必须包含 100%，默认 80%–120%）和速度变化上限（Lumo Slider，0.1–2.0/s，默认 0.5/s）；精确对齐时两组控件禁用。另有「恢复默认」按钮，默认值时禁用但保留占位，避免抽屉高度跳动。
-  - 底部「开始对齐」或参数抽屉内「开始对齐」启动任务；开始前暂停预览；更换素材 / 更换对齐 owner / 改区间时取消并清空结果和原始结果缓存。
-  - 进度抽屉：阶段、百分比（Lumo LinearProgressIndicator）、取消；取消会取消协程并清理状态。命中原始结果缓存时跳过姿态提取，stage 显示「应用时序参数」。
-  - 结果抽屉：对齐模式、速度策略、平均 / 局部速度、最大偏移、受限段、fallback、镜像判定、匹配代价、检测率、耗时、分析区间、映射曲线（Lumo Card；流畅模式叠加原始映射灰线与平滑映射亮线）、警告；关闭后回到空闲。旋转时结果保留。
-  - 只改对齐模式或速度参数时，如果素材 / 区间 / fps / 镜像未变，复用上次原始模型结果，只重算 timing；改区间、素材、fps 或镜像会重新识别姿态。
+  - 参数抽屉：对齐模式 `自然流畅 / 紧跟示范` 常显；采样率 5/10/15 fps、镜像方向 自动 / 同侧 / 镜像 收在默认折叠的「高级设置」区域，均用自绘透明选项按钮，选中项带荧光绿描边和文字。默认 10fps / 自动。
+  - 自然流畅下显示速度范围（单滑块 ±N%，±5%–±50%，默认 20 → 80%–120%；滑块 10 → 90%–110%）和速度变化上限（Lumo Slider，0.1–2.0/s，默认 0.5/s）；紧跟示范不显示速度滑块。速度策略随底部「恢复默认」一起恢复。
+  - 参数属于项目状态（`AlignmentSettings`，在 ViewModel 中）；标题、关闭、底部「恢复默认 / 完成」固定，不再重复底部关闭。参数抽屉不再重复显示分析区间、复用说明和辅助小字。
+  - 开始对齐前暂停预览；更换素材 / 改区间 / 改 fps 或镜像时清空原始结果缓存和可见结果；只改时序模式 / 速度策略时保留姿态缓存。
+  - 进度抽屉：按「提取动作 → 计算动作映射 → 应用时序参数」展示阶段，百分比单调递增（Lumo LinearProgressIndicator）。取消、返回键、遮罩统一走确认；确认取消后保留仍可复用的姿态缓存和上一份结果，并给「已取消对齐」Snackbar。失败状态提供「重试 / 返回调整」。
+  - 结果详情抽屉：顶部给出「已生成动作时间映射」说明；摘要卡先给模式、变速范围、平均速度、动作识别率；警告 / fallback 在摘要与曲线之间；映射曲线带横纵轴、原始（虚线）/ 平滑（亮线）图例和读屏描述；技术详情（镜像、代价、耗时、区间、速度策略、受限段等）默认折叠。
+  - 关闭结果后仍保留上次结果，可从工作台「查看」再次打开；输入变化后作废并显示「需要重新对齐」。旋转时结果保留。
   - 结果**目前仍只用于展示，还没有回写到预览 / 时间线**；预览仍是原来的固定速率同步。
 - 引擎链路沿用 `56b063d` 的 `FrameExtractor → MediaPipe PoseLandmarker → JNI NativeAligner`：
   - C++ 核心：`types / pose / alignment / mapping / timing` 切片、NDK r30 / CMake / C++20；`NativeAligner.align` 输出原始 `mapping / cost / mirrored / mirror_ratio / coarse_cost / quality / samples / fps / warnings`。
@@ -103,18 +145,24 @@
 
 ### 5. 测试、构建与 lint
 
-- JUnit 4.13.2，`app/src/test/kotlin/` 共 **15** 个纯逻辑测试：
+- JUnit 4.13.2，`app/src/test/kotlin/` 共 **26** 个纯逻辑测试：
   - `AlignRangesTest`（5）：整段初始化、边界夹取、0.5 秒最短选区、极短视频、按角色更新。
   - `MediaFormattingTest`（4）：时间格式化、负数夹取、秒数格式、粗粒度时长。
-  - `AudioAlignmentTest`（4）：偏移吸附 / 区间边界 / 音频重叠，以及共同时间线视口 / 预览重叠窗口。
+  - `AudioAlignmentTest`（6）：偏移吸附 / 区间边界 / 音频重叠、共同时间线视口 / 预览重叠窗口，以及音频 sheet 拖动时两段波形保持固定比例。
   - `ModelTimingTest`（2）：速度策略校验、精确模式从已有结果恢复原始映射。
+  - `AlignmentSettingsTest`（3）：默认参数、仅 fps / 镜像需要重提取、非法参数拒绝。
+  - `ImportDraftTest`（3）：就绪状态、空 / 读取中不能提交、换素材判定。
+  - `AlignmentResultStateTest`（3）：结果保留 / 失效、无效输入不误报、新结果清除失效标记。
 - instrumented 测试共 **4** 个，在 `Medium_Phone_API_37.0` 上通过：
   - `EnginePipelineTest`（3）：3 秒夹具端到端姿态 + 核心、桌面姿态序列核心一致性、HiGHS 平滑映射与桌面 golden 一致性。
   - `AudioWaveformLoaderTest`（1）：真实波形解码 / 归一化。
 - `./gradlew :app:lintDebug`：最终通过（只有非阻断 warning；Lumo 生成文件也一起过了 lint）。
-- `./gradlew :app:assembleDebug`：debug APK 约 120MB，Kotlin 编译无 warning。
+- `./gradlew :app:assembleDebug`：按 ABI 生成 3 个 debug APK（arm64-v8a 约 79MB / armeabi-v7a 约 73MB / x86_64 约 83MB），Kotlin 编译无 warning。
 - 最终 HiGHS / smooth 构建后，`testDebugUnitTest`、`assembleDebug`、`connectedDebugAndroidTest`、`lintDebug` 全部通过。
+- 2026-12-27 改造后已复跑 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:lintDebug`、`:app:connectedDebugAndroidTest`，全部通过。
 - 在模拟器上手工验证过：
+  - 2026-12-27 改造后的新建 / 继续上次、新建确认、更换素材关闭取消、结果关闭 / 再次查看、改区间后结果失效、重置确认、取消确认 / 返回确认后继续、Snackbar；
+  - 200% 字体下首页、选片、工作台（顶栏提示按设计省略；轨道时间行会自动换行）；
   - 选片 → 对齐；
   - 小窗点击交换、拖动小窗；
   - 视频轨 / 参考音频轨横向滑动，ruler 同步；视频轨滑动不改播放头；
@@ -123,7 +171,7 @@
   - 播放时横向跟随播放头；
   - 拖动原片音频（含 4× 缩放）使原片视频 / 音频一起移动、选区把手不被改写；
   - 拖动选区把手；
-  - 打开参数抽屉、Lumo Chip、进度 / 取消、结果抽屉；3 秒和 20 秒夹具都完整跑完；
+  - 打开参数抽屉、透明参数选项、进度 / 取消、结果抽屉；3 秒和 20 秒夹具都完整跑完；
   - 默认流畅优先，速度范围 / 变化上限可调，恢复默认；精确 / 流畅切换；
   - 结果中显示平均 / 局部速度、最大偏移、受限段、fallback，并叠加原始 / 平滑曲线；
   - 只改模式或速度参数后再次开始，复用原始模型结果，仅重算 timing（3 秒夹具约几秒内出结果，不重跑姿态提取）；
@@ -132,10 +180,22 @@
 
 ## 已验证
 
-- `./gradlew :app:assembleDebug`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:connectedDebugAndroidTest` 全部通过（15 个单元测试、4 个 instrumented 测试）。
+- `./gradlew :app:assembleDebug`、`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:connectedDebugAndroidTest` 全部通过（当前 33 个单元测试、4 个 instrumented 测试；2026-12-27 深夜新增结果映射与再练一次规则后已复跑 `testDebugUnitTest`、`assembleDebug`、`lintDebug`）。
 - 模拟器手工测试覆盖见上一节。没有做 UI 自动化，也没有真机验证；横屏布局仍然很挤，未专门优化。
 
 当前本地截图（`artifacts/` 在 `.gitignore` 里，不提交）：
+
+- `artifacts/app-redesign-home-continue.png`：有草稿时的首页（继续上次对齐卡）
+- `artifacts/app-redesign-import.png`：全局选片抽屉 / 就绪状态
+- `artifacts/app-redesign-replace-warning.png`：更换素材时“换了素材会重置区间与结果”的提示
+- `artifacts/app-redesign-params.png`：对齐选项（高级折叠）
+- `artifacts/app-redesign-progress.png`：三步进度与取消
+- `artifacts/app-redesign-result.png`：摘要优先的结果抽屉
+- `artifacts/app-redesign-result-technical.png`：展开后的技术详情
+- `artifacts/app-redesign-result-invalidated.png`：改区间后结果失效提示
+- `artifacts/app-redesign-home-font200.png`：200% 字体下的首页
+
+以下为 2026-12-26 Lumo 轮次的历史截图：
 
 - `artifacts/app-lumo-home-final.png`：Lumo 改造后的首页（主按钮 + 最近项目卡片）
 - `artifacts/app-smooth-final-align.png`：最终对齐页（3 秒夹具、流畅优先、默认 2×、两条音频轨）
@@ -193,21 +253,22 @@
 - 环境安装由用户手动控制；涉及系统级安装 / 卸载先问，不要默认自行装软件。
 - 素材本机处理、不上传；测试 / 原型素材不要打进正式 APK。
 - 技术栈：Kotlin + Compose + Material3 + Media3 + MediaPipe Tasks + NDK/JNI 复用 `hepai` C++ 核心；使用 Lumo UI 时走其 Gradle 生成器，保留品牌色，不把生成代码当黑盒。
-- **最新 UI 改造要求**：试用 Lumo UI 改造页面；当前已接入 Lumo 的组件与主题体系，但品牌色保留，弹层 / 顶栏 / Hero 还没有全部迁移。
+- **最新 UI 改造要求（2026-12-27 晚）**：以 `artifacts/Hepai.html` 设计稿为准调整前端视觉；保留 Lumo 暗色组件和现有主结构，不引入底部导航 / 线性向导；弹层仍用 Material 3 `ModalBottomSheet`，统一标题、圆形关闭、底部固定操作和 48dp 触控目标。
+- **第 5–7 页（2026-12-27 深夜）**：效果对比页的「对齐后」用模型映射实时变速预览；结果「详情」抽屉顶部仍以「已生成动作时间映射」说明，但工作台时间线和编码成片都还没有应用这份映射。导出和分享按原型做演示，界面必须明确标注，不要假装已经写入相册或发送。
 - **最新时间线要求**：轨道不再只做整屏缩放，而是支持横向滑动和 1–4× 缩放；当前视频轨 / 参考音频轨负责横滑，固定刻度尺负责点击/拖动定位并更新预览。原片音频轴仍负责整条拖动偏移。若用户进一步要求“拖动视频轨本身也要更新预览”，需要重新设计手势，不能简单把 seek 加回背景。
-- **预览要求**：只保留一个悬浮在主画面上的小窗；点击小窗交换两个视频的展示顺序；小窗可拖动；预览不显示「原片 / 参考」文字标签。之前「全屏半透明 35–50%、叠加 / 画中画切换」的要求已被覆盖，不要再加回。
+- **预览要求**：只保留一个悬浮在主画面上的小窗；点击小窗交换两个视频的展示顺序；小窗可拖动；按设计稿显示「我的视频」/「示范」标签（不再使用「原片/参考」文案）。之前「全屏半透明 35–50%、叠加 / 画中画切换」的要求已被覆盖，不要再加回。
 - **选区要求**：参考 / 原片各自独立起止点；音频轴只改变原片的共同时间偏移，不自动改选区；不要再做旧的「取起点 / 取终点」。
 - 音频产品边界：参考音频固定；原片音频整体偏移；0.05s 步进、接近 0 吸附；不拉伸 / 变速；只辅助选择视频区间。自动对齐只用视频动作，不用音频做模型对齐。
-- 模型对齐入口：默认 10 fps、自动镜像；可改 5/10/15、同侧/自动/镜像；流畅优先（HiGHS）已接入计算 + 结果层，回写 / 变速率预览是下一步。
-- **流畅对齐确认（本轮）**：默认模式为流畅优先；速度范围、速度变化上限开放可调；当前先把「计算 + 结果」接完整，预览回写 / 变速播放第二阶段再做。结果只用于展示，不要把它显示成已应用到预览。
+- 模型对齐入口：默认 10 fps、自动镜像；可改 5/10/15、同侧/自动/镜像；流畅优先（HiGHS）已接入计算 + 结果层和效果对比页实时变速预览。工作台时间线回写与真实编码导出还没做。
+- **流畅对齐确认（本轮）**：默认模式为流畅优先；速度范围、速度变化上限开放可调；工作台的预览仍按原片与音频偏移播放，效果对比页才使用模型映射实时变速。不要把效果对比页说成已经生成编码成片。
 - 交付习惯：涉及长期任务时先有最小可验证链路，再扩 UI；新增环境 / 系统级变动前先确认；文档、测试和提交保持同步。
 
 ## 下一步建议
 
-1. **模型结果回写预览 / 时间线**：把当前有效映射（流畅或精确）接入预览同步，按映射实现变速率播放与音轨处理；之后补速度带 / 映射曲线的交互。目前结果只展示，预览仍是固定速率。
-2. **真机与引擎一致性**：在真机上测 1080p / 4K、长时间素材；继续评估 MediaPipe 颜色 / 版本差异；确认是否需要统一解码路径。
-3. **项目状态与持久化**：项目列表、自动保存、撤销 / 重做、把素材复制进应用存储；现在模型结果、区间、波形和视频都只在内存 / 单次流程里。
-4. **成片编辑 / 配乐 / 对比 / 导出**：Media3 Transformer、音频混音、导出规格。
+1. **真实导出与分享**：把 `ExportScreen` 的演示进度换成 Media3 Transformer 编码（映射变速 + 配乐选择 + 清晰度），写入 MediaStore 并用 FileProvider / 系统分享；完成页去掉“模拟导出”标注。
+2. **工作台时间线回写**：把效果对比页的映射变速能力接到工作台预览，而不只作用于结果页。
+3. **真机与引擎一致性**：在真机上测 1080p / 4K、长时间素材；继续评估 MediaPipe 颜色 / 版本差异；确认是否需要统一解码路径。
+4. **项目状态与持久化**：项目列表、自动保存、撤销 / 重做、把素材复制进应用存储；现在模型结果、区间、波形和视频都只在内存 / 单次流程里。
 5. **Lumo 深化 / 测试**：迁移 Lumo ModalBottomSheet / TopBar，视需要切到 Lumo 默认黑白主题；补模型对齐与滑动手势的 UI / instrumented 测试；横屏 / 平板布局。
 6. **时间线细节**：若需要绝对固定 px/s 或“拖动轨道即 seek”，先和用户确认交互取舍再改。
 
@@ -238,7 +299,7 @@ HIGHS_SRC=/path/to/HiGHS-1.12.0 ./scripts/build-highs-android.sh
 
 # 模拟器 / 安装
 emulator -avd Medium_Phone_API_37.0 -no-boot-anim -no-snapshot-save -gpu auto
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
 adb shell am start -W -n com.hepai.mobile/.MainActivity
 adb -s emulator-5554 emu kill
 ```
@@ -259,7 +320,10 @@ adb -s emulator-5554 emu kill
 - `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignPreview.kt`：主画面 + 可拖动小窗
 - `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignTimeline.kt`：视频轨、把手、固定刻度条、Lumo 缩放 Slider
 - `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignAudioAxis.kt`：音频轴图例、波形与原片音频拖动
-- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignModelSheets.kt`：参数 / 进度 / 结果抽屉
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignModelSheets.kt`：参数 / 进度 / 失败抽屉
+- `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignResultContent.kt`：结果抽屉内容、曲线、技术详情
+- `app/src/main/kotlin/com/hepai/mobile/AlignmentSettings.kt` / `AlignmentResultState.kt`：项目参数与结果保留 / 失效状态
+- `app/src/main/kotlin/com/hepai/mobile/ui/components/HepaiSheetComponents.kt` / `HepaiDialogs.kt` / `HepaiTextButton.kt`：公共弹层、提示、选项、按钮与确认对话框
 - `app/src/main/kotlin/com/hepai/mobile/ui/align/AudioAlignment.kt`：偏移吸附、边界、重叠窗口、共同时间线
 - `app/src/main/kotlin/com/hepai/mobile/ui/align/AlignRanges.kt`：独立选区和最短选区约束
 - `app/src/main/kotlin/com/hepai/mobile/ui/components/HepaiPrimaryButton.kt`：Lumo Button 包装（含图标颜色同步）

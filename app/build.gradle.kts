@@ -22,13 +22,20 @@ android {
     versionCode = 1
     versionName = "0.1.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    ndk {
-      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-    }
     externalNativeBuild {
       cmake {
         arguments += "-DANDROID_STL=c++_static"
       }
+    }
+  }
+
+  // 按 ABI 拆成独立 APK；设备/商店只需取对应架构的那一份。
+  splits {
+    abi {
+      isEnable = true
+      reset()
+      include("arm64-v8a", "armeabi-v7a", "x86_64")
+      isUniversalApk = false
     }
   }
 

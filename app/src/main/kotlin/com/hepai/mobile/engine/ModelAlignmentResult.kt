@@ -36,10 +36,12 @@ data class ModelAlignmentResult(
   val practiceDurationMs: Long,
 )
 
+enum class AlignmentStage { ReferencePose, PracticePose, Match, Timing }
+
 sealed interface ModelAlignmentState {
   data object Idle : ModelAlignmentState
 
-  data class Running(val stage: String, val progress: Float) : ModelAlignmentState
+  data class Running(val stage: AlignmentStage, val progress: Float) : ModelAlignmentState
 
   data class Completed(val result: ModelAlignmentResult) : ModelAlignmentState
 

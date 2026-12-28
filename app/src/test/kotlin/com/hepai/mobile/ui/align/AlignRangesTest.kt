@@ -32,6 +32,32 @@ class AlignRangesTest {
   }
 
   @Test
+  fun repeatKeepsDemonstrationRangeAndResetsPractice() {
+    val previous = AlignRanges(ClipRange(2_000L, 9_000L), ClipRange(1_000L, 5_000L))
+    val next = repeatedPracticeRanges(previous, true, 10_000L, 8_000L)
+
+    assertEquals(ClipRange(2_000L, 9_000L), next.reference)
+    assertEquals(ClipRange(0L, 8_000L), next.practice)
+  }
+
+  @Test
+  fun repeatResetsBothRangesWhenDemonstrationChanges() {
+    val previous = AlignRanges(ClipRange(2_000L, 9_000L), ClipRange(1_000L, 5_000L))
+    val next = repeatedPracticeRanges(previous, false, 10_000L, 8_000L)
+
+    assertEquals(ClipRange(0L, 10_000L), next.reference)
+    assertEquals(ClipRange(0L, 8_000L), next.practice)
+  }
+
+  @Test
+  fun repeatClampsOldReferenceRangeToNewDuration() {
+    val previous = AlignRanges(ClipRange(7_000L, 9_000L), ClipRange(0L, 1_000L))
+    val next = repeatedPracticeRanges(previous, true, 8_000L, 2_000L)
+
+    assertEquals(ClipRange(7_000L, 8_000L), next.reference)
+  }
+
+  @Test
   fun withRangeOnlyReplacesOneRole() {
     val ranges = AlignRanges.full(20_000L, 18_000L)
     val updated = ranges.withRange(MediaRole.Practice, ClipRange(1_000L, 5_000L))

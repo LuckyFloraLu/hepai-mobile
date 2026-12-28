@@ -3,6 +3,7 @@ package com.hepai.mobile.engine
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import androidx.concurrent.futures.await
 import androidx.media3.common.MediaItem
 import androidx.media3.inspector.frame.FrameExtractor
@@ -34,6 +35,8 @@ import kotlinx.coroutines.withContext
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object PoseExtractor {
   private const val MODEL_ASSET = "models/pose_landmarker_full.task"
+  private const val TAG = "PoseExtractor"
+
   private class Sample(
     val bitmap: Bitmap,
     val timestampMs: Long,
@@ -47,11 +50,32 @@ internal object PoseExtractor {
     fps: Int,
     onProgress: (Float) -> Unit = {},
   ): PoseSequenceData {
+    return try {
+      extractOnce(context, uri, startMs, endMs, fps, preferGpu = true, onProgress = onProgress)
+    } catch (error: PoseGpuException) {
+      Log.w(TAG, "GPU pose inference failed, retrying with CPU", error)
+      extractOnce(context, uri, startMs, endMs, fps, preferGpu = false, onProgress = onProgress)
+    }
+  }
+
+  private suspend fun extractOnce(
+    context: Context,
+    uri: Uri,
+    startMs: Long,
+    endMs: Long,
+    fps: Int,
+    preferGpu: Boolean,
+    onProgress: (Float) -> Unit,
+  ): PoseSequenceData {
     require(fps == 5 || fps == 10 || fps == 15) { "姿态采样率必须是 5/10/15 fps" }
     require(startMs >= 0L && endMs - startMs >= 500L) { "姿态采样区间至少需要 0.5 秒" }
 
     val appContext = context.applicationContext
     val poseDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    var decodeNanos = 0L
+    var prepareNanos = 0L
+    var inferNanos = 0L
+    val extractionStarted = System.nanoTime()
     try {
       return coroutineScope {
         val channel = Channel<Sample>(capacity = 4)
@@ -68,7 +92,9 @@ internal object PoseExtractor {
                 while (samples < maxSamples) {
                   val targetMs = grid * 1000L / fps
                   if (targetMs >= endMs) break
+                  val requestStarted = System.nanoTime()
                   val frame = extractor.getFrame(targetMs).await()
+                  decodeNanos += System.nanoTime() - requestStarted
                   val actual = frame.presentationTimeMs
                   if (actual >= endMs) break
                   val timestamp = max(actual, lastTimestamp + 1)
@@ -90,23 +116,33 @@ internal object PoseExtractor {
 
         val sequence =
           withContext(poseDispatcher) {
-            val landmarker = createLandmarker(appContext)
+            val session = createLandmarker(appContext, preferGpu)
+            val landmarker = session.landmarker
             try {
               val times = ArrayList<Double>()
               val points = ArrayList<Float>()
               var width = 0
               var height = 0
               for (sample in channel) {
+                val prepareStarted = System.nanoTime()
                 val bitmap = fitAnalysisSize(sample.bitmap)
                 val ownedBitmap = bitmap !== sample.bitmap
                 try {
                   val image = BitmapImageBuilder(bitmap).build()
+                  prepareNanos += System.nanoTime() - prepareStarted
+                  val inferStarted = System.nanoTime()
                   val result =
                     try {
-                      landmarker.detectForVideo(image, sample.timestampMs)
+                      try {
+                        landmarker.detectForVideo(image, sample.timestampMs)
+                      } catch (error: Throwable) {
+                        if (session.delegate == Delegate.GPU) throw PoseGpuException(error)
+                        throw error
+                      }
                     } finally {
                       image.close()
                     }
+                  inferNanos += System.nanoTime() - inferStarted
                   if (width == 0) {
                     width = bitmap.width
                     height = bitmap.height
@@ -135,15 +171,44 @@ internal object PoseExtractor {
         sequence
       }
     } finally {
+      Log.i(
+        TAG,
+        "pose ${uri.lastPathSegment ?: "video"}: decode=${decodeNanos / 1_000_000}ms " +
+          "prepare=${prepareNanos / 1_000_000}ms infer=${inferNanos / 1_000_000}ms " +
+          "wall=${(System.nanoTime() - extractionStarted) / 1_000_000}ms",
+      )
       poseDispatcher.close()
     }
   }
 
-  private fun createLandmarker(context: Context): PoseLandmarker {
+  private class PoseGpuException(cause: Throwable) : Exception("GPU 姿态推理失败", cause)
+
+  private data class LandmarkerSession(
+    val landmarker: PoseLandmarker,
+    val delegate: Delegate,
+  )
+
+  private fun createLandmarker(context: Context, preferGpu: Boolean): LandmarkerSession {
+    // GPU delegate 在大多数 Adreno/Mali 设备上明显快于 CPU；个别设备或版本不支持时退回 CPU。
+    if (preferGpu) {
+      try {
+        val landmarker = createLandmarker(context, Delegate.GPU)
+        Log.i(TAG, "using MediaPipe GPU delegate")
+        return LandmarkerSession(landmarker, Delegate.GPU)
+      } catch (error: Throwable) {
+        Log.w(TAG, "GPU delegate unavailable, falling back to CPU", error)
+      }
+    }
+    val landmarker = createLandmarker(context, Delegate.CPU)
+    Log.i(TAG, "using MediaPipe CPU delegate")
+    return LandmarkerSession(landmarker, Delegate.CPU)
+  }
+
+  private fun createLandmarker(context: Context, delegate: Delegate): PoseLandmarker {
     val baseOptions =
       BaseOptions.builder()
         .setModelAssetPath(MODEL_ASSET)
-        .setDelegate(Delegate.CPU)
+        .setDelegate(delegate)
         .build()
     val options =
       PoseLandmarker.PoseLandmarkerOptions.builder()

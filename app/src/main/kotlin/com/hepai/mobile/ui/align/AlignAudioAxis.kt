@@ -3,19 +3,19 @@ package com.hepai.mobile.ui.align
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -38,12 +37,15 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hepai.mobile.R
 import com.hepai.mobile.media.AudioWaveform
+import com.hepai.mobile.ui.lumo.components.Slider as LumoSlider
 import com.hepai.mobile.ui.theme.HepaiColors
 import java.util.Locale
 
@@ -57,122 +59,115 @@ internal fun AudioAxis(
   referenceDurationMs: Long,
   practiceDurationMs: Long,
   timeline: CommonTimeline,
-  playheadMs: State<Long>,
   timelineZoom: Float,
   scrollState: ScrollState,
-  onOffsetChange: (Double) -> Unit,
+  onOffsetChange: (Double, Boolean) -> Unit,
   onEditStart: () -> Unit,
   onEditEnd: () -> Unit,
-  onReset: () -> Unit,
 ) {
-  Column(modifier = Modifier.fillMaxWidth()) {
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    if (!available || referenceWaveform == null || practiceWaveform == null) {
+      Text(
+        text = stringResource(if (loading) R.string.align_audio_loading else R.string.align_audio_unavailable),
+        color = HepaiColors.Muted,
+        fontSize = 13.sp,
+      )
+      return
+    }
+    Text(
+      text = stringResource(R.string.align_audio_legend_reference),
+      color = MaterialTheme.colorScheme.onBackground,
+      fontSize = 15.sp,
+      fontWeight = FontWeight.Bold,
+    )
+    AudioWaveformLane(
+      accent = HepaiColors.ReferenceWave,
+      peaks = referenceWaveform.peaks,
+      clipOffsetMs = 0L,
+      clipDurationMs = referenceDurationMs,
+      timeline = timeline,
+      timelineZoom = timelineZoom,
+      scrollState = scrollState,
+      draggable = false,
+      onEditStart = onEditStart,
+      onEditEnd = onEditEnd,
+      onOffsetChange = { onOffsetChange(it, true) },
+    )
+    Text(
+      text = stringResource(R.string.align_audio_legend_practice),
+      color = MaterialTheme.colorScheme.onBackground,
+      fontSize = 15.sp,
+      fontWeight = FontWeight.Bold,
+    )
+    AudioWaveformLane(
+      accent = HepaiColors.PracticeWave,
+      peaks = practiceWaveform.peaks,
+      clipOffsetMs = offsetMs,
+      clipDurationMs = practiceDurationMs,
+      timeline = timeline,
+      timelineZoom = timelineZoom,
+      scrollState = scrollState,
+      draggable = true,
+      onEditStart = onEditStart,
+      onEditEnd = onEditEnd,
+      onOffsetChange = { onOffsetChange(it, true) },
+    )
+    val earlier = stringResource(R.string.align_audio_nudge_earlier)
+    val later = stringResource(R.string.align_audio_nudge_later)
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text(
-        text = stringResource(R.string.align_audio_title),
-        color = HepaiColors.Muted,
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.Medium,
+      AudioNudge(
+        label = "− 0.05s",
+        description = earlier,
+        onClick = { onOffsetChange((offsetMs - AUDIO_OFFSET_STEP_MS).toDouble(), false) },
       )
-      Spacer(Modifier.weight(1f))
-      when {
-        loading ->
-          Text(
-            text = stringResource(R.string.align_audio_loading),
-            color = HepaiColors.Faint,
-            fontSize = 10.sp,
-          )
-        !available ->
-          Text(
-            text = stringResource(R.string.align_audio_unavailable),
-            color = HepaiColors.Faint,
-            fontSize = 10.sp,
-          )
-        else -> {
-          Text(
-            text = stringResource(R.string.align_audio_offset, formatAudioOffset(offsetMs)),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.5.sp,
-            fontFamily = FontFamily.Monospace,
-          )
-          Spacer(Modifier.width(4.dp))
-          MiniTextAction(
-            text = stringResource(R.string.align_audio_reset),
-            onClick = onReset,
-          )
-        }
-      }
+      Text(
+        text = formatAudioOffset(offsetMs),
+        color = MaterialTheme.colorScheme.onBackground,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.Bold,
+      )
+      AudioNudge(
+        label = "+ 0.05s",
+        description = later,
+        onClick = { onOffsetChange((offsetMs + AUDIO_OFFSET_STEP_MS).toDouble(), false) },
+      )
     }
-
-    if (available && referenceWaveform != null && practiceWaveform != null) {
-      Spacer(Modifier.height(4.dp))
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        LegendDot(color = HepaiColors.Cyan)
-        Spacer(Modifier.width(4.dp))
-        Text(
-          text = stringResource(R.string.align_audio_legend_reference),
-          color = HepaiColors.Cyan.copy(alpha = 0.9f),
-          fontSize = 9.5.sp,
-        )
-        Spacer(Modifier.width(12.dp))
-        LegendDot(color = HepaiColors.Practice)
-        Spacer(Modifier.width(4.dp))
-        Text(
-          text = stringResource(R.string.align_audio_legend_practice),
-          color = HepaiColors.Practice.copy(alpha = 0.9f),
-          fontSize = 9.5.sp,
-        )
-      }
-      Spacer(Modifier.height(4.dp))
-      AudioWaveformLane(
-        accent = HepaiColors.Cyan,
-        peaks = referenceWaveform.peaks,
-        clipOffsetMs = 0L,
-        clipDurationMs = referenceDurationMs,
-        timeline = timeline,
-        playheadMs = playheadMs,
-        timelineZoom = timelineZoom,
-        scrollState = scrollState,
-        draggable = false,
-        onEditStart = onEditStart,
-        onEditEnd = onEditEnd,
-        onOffsetChange = onOffsetChange,
-      )
-      Spacer(Modifier.height(4.dp))
-      AudioWaveformLane(
-        accent = HepaiColors.Practice,
-        peaks = practiceWaveform.peaks,
-        clipOffsetMs = offsetMs,
-        clipDurationMs = practiceDurationMs,
-        timeline = timeline,
-        playheadMs = playheadMs,
-        timelineZoom = timelineZoom,
-        scrollState = scrollState,
-        draggable = true,
-        onEditStart = onEditStart,
-        onEditEnd = onEditEnd,
-        onOffsetChange = onOffsetChange,
-      )
-      Spacer(Modifier.height(4.dp))
-      Text(
-        text = stringResource(R.string.align_audio_alignment_hint),
-        color = HepaiColors.Faint,
-        fontSize = 9.5.sp,
+    val bounds = audioOffsetBounds(referenceDurationMs, practiceDurationMs)
+    if (bounds != null && bounds.first < bounds.last) {
+      val shiftDescription = stringResource(R.string.align_audio_offset_heading)
+      LumoSlider(
+        value = offsetMs.toFloat().coerceIn(bounds.first.toFloat(), bounds.last.toFloat()),
+        valueRange = bounds.first.toFloat()..bounds.last.toFloat(),
+        onValueChange = { onOffsetChange(it.toDouble(), false) },
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = shiftDescription },
       )
     }
   }
 }
 
 @Composable
-private fun LegendDot(color: Color) {
+private fun AudioNudge(label: String, description: String, onClick: () -> Unit) {
   Box(
-    modifier = Modifier.size(5.dp).background(color, CircleShape),
-  )
+    Modifier.heightIn(min = 48.dp).clip(CircleShape)
+      .clickable(role = Role.Button, onClick = onClick)
+      .semantics { contentDescription = description },
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      fontSize = 13.sp,
+      color = MaterialTheme.colorScheme.onBackground,
+      modifier = Modifier.background(Color(0x0EFFFFFF), CircleShape)
+        .padding(horizontal = 13.dp, vertical = 6.dp),
+    )
+  }
 }
 
 @Composable
@@ -182,7 +177,6 @@ private fun AudioWaveformLane(
   clipOffsetMs: Long,
   clipDurationMs: Long,
   timeline: CommonTimeline,
-  playheadMs: State<Long>,
   timelineZoom: Float,
   scrollState: ScrollState,
   draggable: Boolean,
@@ -190,18 +184,18 @@ private fun AudioWaveformLane(
   onEditEnd: () -> Unit,
   onOffsetChange: (Double) -> Unit,
 ) {
-  val span = timeline.spanMs.toFloat()
-  val startFraction =
-    ((clipOffsetMs - timeline.startMs).toFloat() / span).coerceIn(0f, 1f)
-  val widthFraction =
-    (clipDurationMs.toFloat() / span).coerceIn(0f, 1f - startFraction).coerceAtLeast(0f)
+  // The audio sheet uses a fixed reference-time axis: the practice waveform is translated by its
+  // offset and allowed to run off the edges, but its width (and the reference width) never change.
+  val placement = audioAxisPlacement(clipOffsetMs, clipDurationMs, timeline)
+  val startFraction = placement.startFraction
+  val widthFraction = placement.widthFraction
 
   BoxWithConstraints(
     modifier =
       Modifier.fillMaxWidth()
-        .height(32.dp)
+        .height(58.dp)
         .clip(RoundedCornerShape(8.dp))
-        .background(HepaiColors.SlotThumb)
+        .background(Color(0x06FFFFFF))
   ) {
     val density = LocalDensity.current
     val viewportWidth = maxWidth
@@ -222,14 +216,6 @@ private fun AudioWaveformLane(
             widthFraction = widthFraction,
             color = accent,
           )
-          val playheadFraction =
-            ((playheadMs.value - timeline.startMs).toFloat() / span).coerceIn(0f, 1f)
-          drawLine(
-            color = Color.White.copy(alpha = 0.85f),
-            start = Offset(size.width * playheadFraction, 0f),
-            end = Offset(size.width * playheadFraction, size.height),
-            strokeWidth = 1.5.dp.toPx(),
-          )
         }
 
         if (draggable) {
@@ -238,7 +224,6 @@ private fun AudioWaveformLane(
               Modifier.offset(x = contentWidth * startFraction)
                 .width(contentWidth * widthFraction)
                 .fillMaxHeight()
-                .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
                 .pointerInput(contentWidthPx) {
                   var baseOffset = 0L
                   var baseSpan = 0L
@@ -303,21 +288,8 @@ private fun DrawScope.drawWaveform(
   }
 }
 
-@Composable
-private fun MiniTextAction(
-  text: String,
-  onClick: () -> Unit,
-) {
-  Text(
-    text = text,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-    fontSize = 10.sp,
-    modifier =
-      Modifier.clip(RoundedCornerShape(8.dp))
-        .clickable(onClick = onClick)
-        .padding(horizontal = 5.dp, vertical = 2.dp),
-  )
+private fun formatAudioOffset(offsetMs: Long): String {
+  val seconds = offsetMs / 1000.0
+  val sign = if (offsetMs > 0) "+" else ""
+  return String.format(Locale.US, "%s%.2f s", sign, seconds)
 }
-
-private fun formatAudioOffset(offsetMs: Long): String =
-  String.format(Locale.US, "%+.2fs", offsetMs / 1000.0)

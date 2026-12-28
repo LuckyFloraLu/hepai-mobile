@@ -32,6 +32,28 @@ class AudioAlignmentTest {
   }
 
   @Test
+  fun explicitNudgesCanMoveByOneStepFromZero() {
+    assertEquals(50L, snapAudioOffset(50.0, 20_000L, 20_000L, snapToZero = false))
+    assertEquals(-50L, snapAudioOffset(-50.0, 20_000L, 20_000L, snapToZero = false))
+    assertEquals(0L, snapAudioOffset(0.0, 20_000L, 20_000L, snapToZero = false))
+  }
+
+  @Test
+  fun audioSheetWaveformsKeepTheirScaleWhenTheOffsetChanges() {
+    val axis = audioSheetTimeline(20_000L)
+    val center = audioAxisPlacement(0L, 20_000L, axis)
+    val moved = audioAxisPlacement(5_000L, 20_000L, axis)
+    val negative = audioAxisPlacement(-2_000L, 20_000L, axis)
+
+    assertEquals(0f, center.startFraction, 0.0001f)
+    assertEquals(1f, center.widthFraction, 0.0001f)
+    assertEquals(0.25f, moved.startFraction, 0.0001f)
+    assertEquals(1f, moved.widthFraction, 0.0001f)
+    assertEquals(-0.1f, negative.startFraction, 0.0001f)
+    assertEquals(1f, negative.widthFraction, 0.0001f)
+  }
+
+  @Test
   fun overlapMapsBothSourcesAtPositiveAndNegativeOffsets() {
     val centered = audioOverlap(0L, 10_000L, 6_000L)!!
     assertEquals(0L, centered.referenceStartMs)

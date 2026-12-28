@@ -146,10 +146,10 @@ fun RangeSlider(
 object SliderDefaults {
     @Composable
     fun colors(
-        thumbColor: Color = HepaiLumoTheme.colors.primary,
+        thumbColor: Color = Color.White,
         activeTrackColor: Color = HepaiLumoTheme.colors.primary,
         activeTickColor: Color = HepaiLumoTheme.colors.onPrimary,
-        inactiveTrackColor: Color = HepaiLumoTheme.colors.secondary,
+        inactiveTrackColor: Color = Color(0x38FFFFFF),
         inactiveTickColor: Color = HepaiLumoTheme.colors.primary,
         disabledThumbColor: Color = HepaiLumoTheme.colors.disabled,
         disabledActiveTrackColor: Color = HepaiLumoTheme.colors.disabled,

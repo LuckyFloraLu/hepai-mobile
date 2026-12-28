@@ -124,7 +124,7 @@ enum class IconButtonVariant {
 }
 
 internal object IconButtonDefaults {
-    val ButtonSize = 44.dp
+    val ButtonSize = 48.dp
     val ButtonPadding = PaddingValues(4.dp)
     val ButtonSquareShape = RoundedCornerShape(12.dp)
     val ButtonCircleShape = RoundedCornerShape(percent = 50)

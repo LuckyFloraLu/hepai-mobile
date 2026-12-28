@@ -7,18 +7,40 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Size
+import androidx.concurrent.futures.await
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.inspector.frame.FrameExtractor
 import com.hepai.mobile.R
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 从系统选片入口拿到的 content URI 读取展示所需的元数据。
  * 这里只做读取，不复制素材；调用方需要在后台线程执行。
  */
+@OptIn(UnstableApi::class)
 object VideoMetadataLoader {
   private const val THUMBNAIL_PX = 320
 
-  fun load(context: Context, uri: Uri): VideoAsset? {
-    val displayName = readDisplayName(context, uri) ?: fallbackName(context, uri)
+  suspend fun load(context: Context, uri: Uri): VideoAsset? {
+    val displayName = withContext(Dispatchers.IO) {
+      readDisplayName(context, uri) ?: fallbackName(context, uri)
+    }
+    val asset =
+      withContext(Dispatchers.IO) { loadWithRetriever(context, uri, displayName) } ?: return null
+    if (asset.thumbnail != null) return asset
+
+    // iPhone 的 HEVC MOV 往往读得到元数据，但 MediaMetadataRetriever 取不出首帧。
+    // 优先用预览播放同一套 Media3 解码链路补一张缩略图。
+    val thumbnail =
+      withContext(Dispatchers.Main.immediate) { loadWithFrameExtractor(context, uri) }
+        ?: return asset
+    return asset.copy(thumbnail = thumbnail)
+  }
+
+  private fun loadWithRetriever(context: Context, uri: Uri, displayName: String): VideoAsset? {
     val retriever = MediaMetadataRetriever()
     return try {
       retriever.setDataSource(context, uri)
@@ -57,6 +79,26 @@ object VideoMetadataLoader {
       null
     } finally {
       retriever.release()
+    }
+  }
+
+  private suspend fun loadWithFrameExtractor(context: Context, uri: Uri): Bitmap? {
+    val extractor =
+      try {
+        FrameExtractor.Builder(context.applicationContext, MediaItem.fromUri(uri)).build()
+      } catch (_: Exception) {
+        return null
+      }
+    return try {
+      val frame = extractor.getThumbnail().await()
+      val source = frame.bitmap
+      val scaled = scaleDown(source, THUMBNAIL_PX)
+      if (scaled !== source) source.recycle()
+      scaled
+    } catch (_: Exception) {
+      null
+    } finally {
+      extractor.close()
     }
   }
 

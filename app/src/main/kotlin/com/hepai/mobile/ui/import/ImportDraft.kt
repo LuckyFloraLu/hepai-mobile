@@ -14,6 +14,10 @@ data class ReadyMedia(
   val practice: VideoAsset,
 )
 
+enum class ImportSheetMode { New, Replace, Again }
+
+enum class ImportReadiness { Loading, Ready, MissingBoth, MissingReference, MissingPractice }
+
 data class ImportDraft(
   val reference: ImportSlotState = ImportSlotState(),
   val practice: ImportSlotState = ImportSlotState(),
@@ -42,4 +46,45 @@ data class ImportDraft(
       val practice = practice.asset ?: return null
       return ReadyMedia(reference = reference, practice = practice)
     }
+
+  val hasAnyAsset: Boolean
+    get() = reference.asset != null || practice.asset != null
+
+  val readiness: ImportReadiness
+    get() =
+      importReadiness(
+        referenceSelected = reference.asset != null,
+        practiceSelected = practice.asset != null,
+        busy = isBusy,
+      )
 }
+
+fun importReadiness(
+  referenceSelected: Boolean,
+  practiceSelected: Boolean,
+  busy: Boolean,
+): ImportReadiness =
+  when {
+    busy -> ImportReadiness.Loading
+    referenceSelected && practiceSelected -> ImportReadiness.Ready
+    !referenceSelected && !practiceSelected -> ImportReadiness.MissingBoth
+    !referenceSelected -> ImportReadiness.MissingReference
+    else -> ImportReadiness.MissingPractice
+  }
+
+/** 只有换了视频本身才需要重置区间、偏移和结果；重新选同一段素材不产生副作用。 */
+fun ImportDraft.mediaChangedFrom(previous: ImportDraft): Boolean =
+  mediaChanged(
+    previousReferenceUri = previous.reference.asset?.uri?.toString(),
+    previousPracticeUri = previous.practice.asset?.uri?.toString(),
+    newReferenceUri = reference.asset?.uri?.toString(),
+    newPracticeUri = practice.asset?.uri?.toString(),
+  )
+
+internal fun mediaChanged(
+  previousReferenceUri: String?,
+  previousPracticeUri: String?,
+  newReferenceUri: String?,
+  newPracticeUri: String?,
+): Boolean =
+  previousReferenceUri != newReferenceUri || previousPracticeUri != newPracticeUri

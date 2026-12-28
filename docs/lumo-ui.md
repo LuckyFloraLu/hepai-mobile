@@ -12,16 +12,15 @@
   - `KotlinMultiplatform=false`
 - 生成了：Theme / Color / Typography、Button、Surface、Text、Card、Chip、Slider、ProgressIndicators、IconButton，以及对应的 foundation 文件。
 - 运行时依赖：`com.nomanr:composables` **1.1.0**（Slider 的滑块实现，Apache License 2.0）、Compose BOM 管理的 `material-ripple`。
-- 主题：`HepaiLumoTheme` 的暗色令牌已改成 Hepai 品牌色（深色背景 + 荧光绿 primary），`HepaiTheme` 在外层同时提供 Lumo 主题和 Material 3 主题。
-  - 生成后手动做了两处调整：`Theme.kt` 不再向全局提供 `LocalTextStyle`（避免 Lumo 的 16sp/24sp body 样式影响尚未迁移的 Material 3 文案），并修正了深色主题下文字选择手柄使用 light 颜色的问题。
+- 主题：`HepaiLumoTheme` 的暗色令牌已改成 Hepai 品牌色（背景 `#0B0C0F`、surface `#1A1B20`、primary `#CEFA56`），`HepaiTheme` 在外层同时提供 Lumo 主题和 Material 3 主题。
+  - 生成后手动做了以下调整：`Theme.kt` 不再向全局提供 `LocalTextStyle`（避免 Lumo 的 16sp/24sp body 样式影响尚未迁移的 Material 3 文案），并修正了深色主题下文字选择手柄使用 light 颜色的问题；`Button.kt` 的最小高度与 `IconButton.kt` 的命中尺寸改为 48dp（2026-12-27，满足触控目标要求）；参数选项不再使用 Lumo Chip，改由 `HepaiOptionPill` 自绘成设计稿的透明单选按钮（48dp 命中区、未选深灰底、选中荧光绿边和文字）；`Slider.kt` 的默认滑块颜色改为白色、活动滑轨荧光绿、非活动滑轨浅灰，贴合原型；`Typography.kt` 的 `label3` 从 10sp 提升到 11sp，避免误导信息性小字继续低于最小字号。
   - `Color.kt` 的 `DarkColors` 是品牌色来源，和 `ui/theme/Theme.kt` 的 `HepaiColors` / Material 3 配色保持一致。
 - 页面里使用 Lumo 的地方：
-  - 主按钮（`HepaiPrimaryButton`）、对齐页顶部返回 / 更换素材、底部「参数」/「开始对齐」/取消/关闭按钮。
-  - 首页最近项目卡片、选片抽屉的素材卡片、对齐结果里的映射曲线卡片。
-  - 参数抽屉的可选 Chip。
+  - 次级文本按钮（`HepaiTextButton`，用于更换视频、重置、取消等）、弹层关闭 / 对齐页返回图标按钮。
+  - 选片抽屉的素材卡片、对齐结果里的映射曲线卡片；首页「最近练习」空态行已改为设计稿的裸列表行。
   - 对齐进度条、加载转圈。
-  - 时间线缩放 Slider（`TimelineZoomRow`）。
-  - 选片抽屉关闭按钮、对齐页返回按钮。
+  - 时间线缩放 Slider、对齐页播放进度、对齐设置的 ±N% 速度范围和速度变化上限 Slider、音频辅助的偏移 Slider。
+  - 参数选项使用自绘透明按钮，不再使用生成的 Chip。
 
 ## 为什么没有完全替换 Material 3
 

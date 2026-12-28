@@ -11,9 +11,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,7 +47,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +68,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToLong
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RangeEditor(
   role: MediaRole,
@@ -85,18 +92,25 @@ internal fun RangeEditor(
     )
 
   Column(modifier = Modifier.fillMaxWidth()) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(
-        text = title,
-        color = accent,
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.SemiBold,
-      )
-      Spacer(Modifier.weight(1f))
+    FlowRow(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).background(accent, CircleShape))
+        Spacer(Modifier.width(6.dp))
+        Text(
+          text = title,
+          color = MaterialTheme.colorScheme.onBackground,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
       Text(
         text = timeText,
         color = MaterialTheme.colorScheme.onBackground,
-        fontSize = 10.5.sp,
+        fontSize = 12.sp,
         fontFamily = FontFamily.Monospace,
       )
     }
@@ -151,7 +165,7 @@ private fun RangeTrack(
   BoxWithConstraints(
     modifier =
       Modifier.fillMaxWidth()
-        .height(34.dp)
+        .height(48.dp)
         .clip(shape)
         .background(HepaiColors.SlotThumb)
         .border(1.dp, HepaiColors.Line, shape)
@@ -190,7 +204,11 @@ private fun RangeTrack(
                 Modifier.fillMaxSize()
                   .background(
                     Brush.horizontalGradient(
-                      listOf(Color(0xFF161A20), Color(0xFF20252D), Color(0xFF161A20))
+                      listOf(
+                      HepaiColors.TimelinePlaceholder,
+                      HepaiColors.TimelinePlaceholderNeighbor,
+                      HepaiColors.TimelinePlaceholder,
+                    )
                     )
                   )
             )
@@ -202,7 +220,7 @@ private fun RangeTrack(
                 Modifier.align(Alignment.TopStart)
                   .width(contentWidth * clipWidthFraction * startFraction)
                   .fillMaxHeight()
-                  .background(Color.Black.copy(alpha = 0.62f))
+                  .background(HepaiColors.TimelineMask)
             )
           }
           if (endFraction < 1f) {
@@ -211,7 +229,7 @@ private fun RangeTrack(
                 Modifier.align(Alignment.TopEnd)
                   .width(contentWidth * clipWidthFraction * (1f - endFraction))
                   .fillMaxHeight()
-                  .background(Color.Black.copy(alpha = 0.62f))
+                  .background(HepaiColors.TimelineMask)
             )
           }
 
@@ -235,10 +253,10 @@ private fun RangeTrack(
           Modifier.align(Alignment.CenterStart)
             .offset(
               x =
-                (contentWidth * startHandleRootFraction - 14.dp)
-                  .coerceIn(0.dp, (contentWidth - 28.dp).coerceAtLeast(0.dp))
+                (contentWidth * startHandleRootFraction - 24.dp)
+                  .coerceIn(0.dp, (contentWidth - 48.dp).coerceAtLeast(0.dp))
             )
-            .size(width = 28.dp, height = 34.dp)
+            .size(48.dp)
             .pointerInput(contentWidthPx, clipWidthPx, safeClipDuration) {
               var baseRange: ClipRange? = null
               var accumulatedPx = 0f
@@ -262,17 +280,21 @@ private fun RangeTrack(
         RangeHandle(
           modifier = startHandleModifier,
           description = stringResource(R.string.align_handle_start, roleLabel),
-          color = Color.White,
+          increaseLabel = stringResource(R.string.align_handle_increase_start, roleLabel),
+          decreaseLabel = stringResource(R.string.align_handle_decrease_start, roleLabel),
+          onIncrease = { latestOnRangeChange(range.startMs + HANDLE_STEP_MS, range.endMs) },
+          onDecrease = { latestOnRangeChange(range.startMs - HANDLE_STEP_MS, range.endMs) },
+          color = accent,
         )
 
         val endHandleModifier =
           Modifier.align(Alignment.CenterStart)
             .offset(
               x =
-                (contentWidth * endHandleRootFraction - 14.dp)
-                  .coerceIn(0.dp, (contentWidth - 28.dp).coerceAtLeast(0.dp))
+                (contentWidth * endHandleRootFraction - 24.dp)
+                  .coerceIn(0.dp, (contentWidth - 48.dp).coerceAtLeast(0.dp))
             )
-            .size(width = 28.dp, height = 34.dp)
+            .size(48.dp)
             .pointerInput(contentWidthPx, clipWidthPx, safeClipDuration) {
               var baseRange: ClipRange? = null
               var accumulatedPx = 0f
@@ -296,7 +318,11 @@ private fun RangeTrack(
         RangeHandle(
           modifier = endHandleModifier,
           description = stringResource(R.string.align_handle_end, roleLabel),
-          color = Color.White,
+          increaseLabel = stringResource(R.string.align_handle_increase_end, roleLabel),
+          decreaseLabel = stringResource(R.string.align_handle_decrease_end, roleLabel),
+          onIncrease = { latestOnRangeChange(range.startMs, range.endMs + HANDLE_STEP_MS) },
+          onDecrease = { latestOnRangeChange(range.startMs, range.endMs - HANDLE_STEP_MS) },
+          color = accent,
         )
       }
     }
@@ -319,7 +345,7 @@ private fun PlayheadOverlay(
         Modifier.offset(x = trackWidth * fraction - 1.dp)
           .width(2.dp)
           .fillMaxHeight()
-          .background(Color.White.copy(alpha = 0.9f))
+          .background(HepaiColors.VideoInk.copy(alpha = 0.9f))
     )
   }
 }
@@ -328,19 +354,46 @@ private fun PlayheadOverlay(
 private fun RangeHandle(
   modifier: Modifier,
   description: String,
+  increaseLabel: String,
+  decreaseLabel: String,
+  onIncrease: () -> Unit,
+  onDecrease: () -> Unit,
   color: Color,
 ) {
   Box(
-    modifier = modifier.semantics { contentDescription = description },
+    modifier =
+      modifier.semantics {
+        contentDescription = description
+        customActions =
+          listOf(
+            CustomAccessibilityAction(increaseLabel) {
+              onIncrease()
+              true
+            },
+            CustomAccessibilityAction(decreaseLabel) {
+              onDecrease()
+              true
+            },
+          )
+      },
     contentAlignment = Alignment.Center,
   ) {
     Box(
       modifier =
-        Modifier.width(4.dp)
-          .height(24.dp)
-          .clip(RoundedCornerShape(2.dp))
-          .background(color)
-    )
+        Modifier.width(10.dp)
+          .height(30.dp)
+          .clip(RoundedCornerShape(5.dp))
+          .background(color),
+      contentAlignment = Alignment.Center,
+    ) {
+      Box(
+        modifier =
+          Modifier.width(2.dp)
+            .height(15.dp)
+            .clip(RoundedCornerShape(1.dp))
+            .background(Color(0xFF131419))
+      )
+    }
   }
 }
 
@@ -351,13 +404,13 @@ internal fun TimelineZoomRow(
   modifier: Modifier = Modifier,
 ) {
   Row(
-    modifier = modifier.fillMaxWidth().height(30.dp),
+    modifier = modifier.fillMaxWidth().height(48.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Text(
       text = stringResource(R.string.align_timeline_zoom),
       color = HepaiColors.Muted,
-      fontSize = 10.sp,
+      fontSize = 11.sp,
     )
     Spacer(Modifier.width(8.dp))
     LumoSlider(
@@ -370,7 +423,7 @@ internal fun TimelineZoomRow(
     Text(
       text = String.format(Locale.US, "%.1f×", zoom),
       color = MaterialTheme.colorScheme.onSurfaceVariant,
-      fontSize = 10.sp,
+      fontSize = 11.sp,
       fontFamily = FontFamily.Monospace,
     )
   }
@@ -389,6 +442,8 @@ internal fun TimelineRuler(
 ) {
   val density = LocalDensity.current
   val description = stringResource(R.string.align_ruler_description)
+  val forwardLabel = stringResource(R.string.align_ruler_forward)
+  val backwardLabel = stringResource(R.string.align_ruler_backward)
   val latestOnSeek by rememberUpdatedState(onSeekCommon)
   val latestOnScrubStart by rememberUpdatedState(onScrubStart)
   val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
@@ -402,18 +457,31 @@ internal fun TimelineRuler(
   BoxWithConstraints(
     modifier =
       modifier.fillMaxWidth()
-        .height(24.dp)
+        .height(48.dp)
         .clip(RoundedCornerShape(8.dp))
         .background(HepaiColors.Slot.copy(alpha = 0.55f))
-        .semantics { contentDescription = description }
+        .semantics {
+          contentDescription = description
+          customActions =
+            listOf(
+              CustomAccessibilityAction(forwardLabel) {
+                latestOnSeek(playheadMs.value + RULER_STEP_MS)
+                true
+              },
+              CustomAccessibilityAction(backwardLabel) {
+                latestOnSeek(playheadMs.value - RULER_STEP_MS)
+                true
+              },
+            )
+        }
   ) {
     val viewportWidthPx = with(density) { maxWidth.toPx() }
     val contentWidthPx = viewportWidthPx * zoom
     val spanMs = timeline.spanMs
     val stepMs = rulerStepMs(spanMs, zoom)
     val tickColor = HepaiColors.Muted.copy(alpha = 0.45f)
-    val labelColor = HepaiColors.Faint
-    val playheadColor = Color.White.copy(alpha = 0.88f)
+    val labelColor = HepaiColors.Muted
+    val playheadColor = HepaiColors.VideoInk.copy(alpha = 0.88f)
 
     androidx.compose.foundation.Canvas(
       modifier =
@@ -446,7 +514,7 @@ internal fun TimelineRuler(
           }
     ) {
       val scrollPx = scrollState.value.toFloat()
-      val labelSize = 9.sp.toPx()
+      val labelSize = 11.sp.toPx()
       labelPaint.textSize = labelSize
       labelPaint.color = labelColor.toArgb()
 
@@ -556,3 +624,7 @@ private fun formatRulerLabel(ms: Long, stepMs: Long): String? {
     else -> String.format(Locale.US, "%.2fs", seconds)
   }
 }
+
+private const val HANDLE_STEP_MS = 100L
+
+private const val RULER_STEP_MS = 1_000L

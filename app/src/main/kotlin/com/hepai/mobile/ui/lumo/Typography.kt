@@ -95,8 +95,8 @@ private val defaultTypography =
         label3 =
             TextStyle(
                 fontWeight = FontWeight.W500,
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
                 letterSpacing = 0.5.sp,
             ),
         button =
