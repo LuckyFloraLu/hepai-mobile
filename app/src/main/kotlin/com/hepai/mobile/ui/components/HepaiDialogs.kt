@@ -1,6 +1,7 @@
 package com.hepai.mobile.ui.components
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +69,83 @@ fun HepaiConfirmDialog(
       ) {
         Text(
           text = dismissLabel,
+          color = colors.onSurfaceVariant,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Medium,
+        )
+      }
+    },
+  )
+}
+
+/** Three-action save prompt: explicit save, leave without saving, or stay. */
+@Composable
+fun HepaiProjectSaveDialog(
+  exitApp: Boolean,
+  onSave: () -> Unit,
+  onSkip: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = MaterialTheme.colorScheme
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = HepaiColors.Panel,
+    tonalElevation = 0.dp,
+    shape = RoundedCornerShape(20.dp),
+    title = {
+      Text(
+        text = stringResource(R.string.project_save_title),
+        color = colors.onBackground,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+      )
+    },
+    text = {
+      Text(
+        text = stringResource(
+          if (exitApp) R.string.project_save_exit_body else R.string.project_save_leave_body
+        ),
+        color = HepaiColors.Muted,
+        fontSize = 14.sp,
+        lineHeight = 21.sp,
+      )
+    },
+    confirmButton = {
+      Row {
+        TextButton(
+          onClick = onSkip,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+          Text(
+            text = stringResource(
+              if (exitApp) R.string.project_save_skip_exit else R.string.project_save_skip_leave
+            ),
+            color = colors.onSurfaceVariant,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+        TextButton(
+          onClick = onSave,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.project_save_action),
+            color = colors.primary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.cancel),
           color = colors.onSurfaceVariant,
           fontSize = 14.sp,
           fontWeight = FontWeight.Medium,

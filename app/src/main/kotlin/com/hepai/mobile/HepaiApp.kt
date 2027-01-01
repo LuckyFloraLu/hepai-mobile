@@ -1,5 +1,8 @@
 package com.hepai.mobile
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -21,6 +24,8 @@ import com.hepai.mobile.ui.align.AlignScreen
 import com.hepai.mobile.ui.export.DoneScreen
 import com.hepai.mobile.ui.export.ExportScreen
 import com.hepai.mobile.ui.home.HomeScreen
+import com.hepai.mobile.ui.components.HepaiConfirmDialog
+import com.hepai.mobile.ui.components.HepaiProjectSaveDialog
 import com.hepai.mobile.ui.components.HepaiTopMessageHost
 import com.hepai.mobile.ui.import.ImportSheet
 import com.hepai.mobile.ui.result.ResultScreen
@@ -35,6 +40,10 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
     rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
       viewModel.onVideoPicked(MediaRole.Practice, uri)
     }
+  val context = androidx.compose.ui.platform.LocalContext.current
+  val saveDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { uri ->
+    if (uri != null) viewModel.startExport(uri)
+  }
   val videoOnlyRequest = remember {
     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
   }
@@ -50,6 +59,7 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
           practice = viewModel.draft.practice.asset,
           onNewProject = viewModel::openNewProject,
           onContinueProject = viewModel::continueProject,
+          onDeleteProject = viewModel::requestDeleteProject,
           onConfirmNewProject = viewModel::confirmNewProject,
           onDemo = viewModel::openDemo,
           demoLoading = viewModel.demoLoading,
@@ -62,26 +72,25 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
         if (ready == null || ranges == null) {
           LaunchedEffect(Unit) { viewModel.backToHome() }
         } else {
-          BackHandler(onBack = viewModel::backToHome)
           AlignScreen(
             reference = ready.reference,
             practice = ready.practice,
-            ranges = ranges,
+            editor = viewModel.editorForProject(),
+            onCommit = viewModel::commitEditor,
+            canUndoAlignment = viewModel.canUndoAlignment,
+            onUndoAlignment = viewModel::undoAlignment,
+            alignedSections = viewModel.timeline?.alignedSections.orEmpty(),
             referenceFrames = viewModel.frameStrips[MediaRole.Reference].orEmpty(),
             practiceFrames = viewModel.frameStrips[MediaRole.Practice].orEmpty(),
             audioWaveforms = viewModel.audioWaveforms,
-            audioOffsetMs = viewModel.audioOffsetMs,
             modelAlignmentState = viewModel.modelAlignmentState,
             hasLastResult = viewModel.hasValidResult,
             resultInvalidated = viewModel.resultInvalidated,
             alignmentSettings = viewModel.alignmentSettings,
             isImportSheetOpen = viewModel.isImportSheetOpen,
-            onRangeChange = viewModel::updateRange,
-            onAudioOffsetChange = viewModel::updateAudioOffset,
-            onResetAudioOffset = viewModel::resetAudioOffset,
-            onResetRanges = viewModel::resetRanges,
-            onBack = viewModel::backToHome,
+            onBack = viewModel::back,
             onChangeMedia = viewModel::changeMedia,
+            onDeleteProject = viewModel::requestDeleteProject,
             onStartModelAlignment = viewModel::startModelAlignment,
             onCancelModelAlignment = viewModel::cancelModelAlignment,
             onDismissModelAlignment = viewModel::dismissModelAlignment,
@@ -95,25 +104,41 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
       AppScreen.Result -> {
         val ready = viewModel.draft.ready
         val result = viewModel.lastAlignmentResult
-        if (
-          ready == null ||
-            result == null ||
-            !viewModel.hasValidResult
-        ) {
-          LaunchedEffect(Unit) { viewModel.returnToAlign() }
+        val plan = viewModel.timeline
+        if (ready == null || plan == null) {
+          LaunchedEffect(Unit) { viewModel.backToHome() }
         } else {
           ResultScreen(
             reference = ready.reference,
             practice = ready.practice,
             result = result,
+            plan = plan,
+            referenceFrames = viewModel.frameStrips[MediaRole.Reference].orEmpty(),
+            practiceFrames = viewModel.frameStrips[MediaRole.Practice].orEmpty(),
+            referenceWaveform = viewModel.audioWaveforms[MediaRole.Reference],
+            practiceWaveform = viewModel.audioWaveforms[MediaRole.Practice],
+            resultReferenceStartMs = viewModel.resultReferenceStartMs,
+            resultClipStartMs = viewModel.resultClipStartMs,
+            commonDurationMs = viewModel.resultCommonDurationMs,
             audioSettings = viewModel.resultAudioSettings,
             exportQuality = viewModel.exportQuality,
-            onBack = viewModel::returnToAlign,
-            onHome = viewModel::backToHome,
+            exportRange = viewModel.exportRange,
+            onBack = viewModel::back,
+            onHome = viewModel::requestLeaveProject,
             onAdjust = viewModel::returnToAlign,
-            onAudioSettingsChange = viewModel::updateResultAudioSettings,
+            onDeleteProject = viewModel::requestDeleteProject,
+            onUndoAlignment = if (viewModel.canUndoAlignment) viewModel::undoAlignment else null,
+            onAudioSettingsChange = { settings, detach ->
+              viewModel.updateResultAudioSettings(settings, detach)
+            },
+            onReferenceStartChange = viewModel::updateResultReferenceStart,
+            onResultClipStartChange = viewModel::updateResultClipStart,
             onExportQualityChange = viewModel::updateExportQuality,
-            onStartExport = viewModel::startExport,
+            onExportRangeChange = viewModel::updateExportRange,
+            onStartExport = {
+              if (android.os.Build.VERSION.SDK_INT >= 29) viewModel.startExport()
+              else saveDocument.launch("合拍-${System.currentTimeMillis()}.mp4")
+            },
           )
         }
       }
@@ -134,14 +159,33 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
           DoneScreen(
             practice = viewModel.draft.practice.asset,
             export = export,
-            onHome = viewModel::backToHome,
-            onShareDemo = viewModel::showShareDemo,
+            onHome = viewModel::requestLeaveProject,
+            onBack = viewModel::requestLeaveProject,
+            onShare = {
+              val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(android.content.Intent.EXTRA_STREAM, export.uri)
+                clipData = android.content.ClipData.newRawUri("合拍", export.uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+              }
+              context.startActivity(android.content.Intent.createChooser(send, "分享作品"))
+            },
             onAgain = viewModel::startAnotherPractice,
           )
         }
       }
     }
 
+    viewModel.exportError?.let { message ->
+      androidx.compose.material3.AlertDialog(
+        onDismissRequest = viewModel::dismissExportError,
+        title = { androidx.compose.material3.Text("导出失败") },
+        text = { androidx.compose.material3.Text(message) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = viewModel::dismissExportError) {
+          androidx.compose.material3.Text("返回预览")
+        } },
+      )
+    }
     val mode = viewModel.importSheetMode
     if (viewModel.isImportSheetOpen && mode != null) {
       ImportSheet(
@@ -158,6 +202,44 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
       )
     }
 
+    BackHandler(
+      enabled =
+        viewModel.screen == AppScreen.Home &&
+          viewModel.hasUnsavedProject &&
+          !viewModel.isImportSheetOpen &&
+          viewModel.savePrompt == null &&
+          !viewModel.deletePrompt,
+      onBack = viewModel::requestExitApp,
+    )
+
+    viewModel.savePrompt?.let { prompt ->
+      HepaiProjectSaveDialog(
+        exitApp = prompt == ProjectSavePrompt.ExitApp,
+        onSave = viewModel::saveAndContinue,
+        onSkip = viewModel::skipSaveAndContinue,
+        onDismiss = viewModel::dismissSavePrompt,
+      )
+    }
+
+    if (viewModel.deletePrompt) {
+      HepaiConfirmDialog(
+        title = stringResource(R.string.project_delete_title),
+        body = stringResource(R.string.project_delete_body),
+        confirmLabel = stringResource(R.string.project_delete_action),
+        onConfirm = viewModel::confirmDeleteProject,
+        onDismiss = viewModel::dismissDeleteProject,
+        destructive = true,
+      )
+    }
+
+    val activity = context.findActivity()
+    LaunchedEffect(viewModel.exitRequested) {
+      if (viewModel.exitRequested) {
+        viewModel.consumeExitRequest()
+        activity?.finish()
+      }
+    }
+
     HepaiTopMessageHost(
       message = transientMessage,
       isError = viewModel.transientMessageRes == R.string.home_demo_error,
@@ -169,3 +251,11 @@ fun HepaiApp(viewModel: HepaiViewModel = viewModel()) {
     )
   }
 }
+
+
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }

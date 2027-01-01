@@ -63,6 +63,7 @@ fun HomeScreen(
   practice: VideoAsset?,
   onNewProject: () -> Unit,
   onContinueProject: () -> Unit,
+  onDeleteProject: () -> Unit,
   onConfirmNewProject: () -> Unit,
   onDemo: () -> Unit,
   demoLoading: Boolean,
@@ -172,7 +173,7 @@ fun HomeScreen(
             fontWeight = FontWeight.Bold, color = colors.onBackground,
             modifier = Modifier.semantics { heading() },
           )
-          ContinueProjectRow(practice, onContinueProject)
+          ContinueProjectRow(practice, onContinueProject, onDeleteProject)
         } else {
           RecentProjects(onNewProject = requestNewProject)
         }
@@ -226,7 +227,11 @@ private fun HomeHeader() {
 }
 
 @Composable
-private fun ContinueProjectRow(practice: VideoAsset, onClick: () -> Unit) {
+private fun ContinueProjectRow(
+  practice: VideoAsset,
+  onClick: () -> Unit,
+  onDelete: () -> Unit,
+) {
   val colors = MaterialTheme.colorScheme
   Row(
     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -248,7 +253,7 @@ private fun ContinueProjectRow(practice: VideoAsset, onClick: () -> Unit) {
     Column(Modifier.weight(1f)) {
       Text(
         practice.displayName, color = colors.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-        maxLines = 1, overflow = TextOverflow.Ellipsis,
+        maxLines = 2, overflow = TextOverflow.Ellipsis,
       )
       Spacer(Modifier.height(6.dp))
       Text(
@@ -263,6 +268,21 @@ private fun ContinueProjectRow(practice: VideoAsset, onClick: () -> Unit) {
       modifier = Modifier.background(HepaiColors.Accent.copy(alpha = .12f), CircleShape)
         .padding(horizontal = 12.dp, vertical = 6.dp),
     )
+    Spacer(Modifier.width(4.dp))
+    Box(
+      modifier =
+        Modifier.size(48.dp)
+          .clip(CircleShape)
+          .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onDelete),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        painter = painterResource(R.drawable.ic_delete),
+        contentDescription = stringResource(R.string.project_delete_action),
+        tint = HepaiColors.Muted,
+        modifier = Modifier.size(20.dp),
+      )
+    }
   }
 }
 
@@ -345,6 +365,7 @@ private fun HomeScreenPreview() {
       practice = null,
       onNewProject = {},
       onContinueProject = {},
+      onDeleteProject = {},
       onConfirmNewProject = {},
       onDemo = {},
       demoLoading = false,

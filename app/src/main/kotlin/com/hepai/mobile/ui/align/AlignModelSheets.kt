@@ -60,6 +60,7 @@ import com.hepai.mobile.R
 import com.hepai.mobile.engine.AlignmentStage
 import com.hepai.mobile.engine.AlignmentTimingMode
 import com.hepai.mobile.engine.AlignmentTimingPolicy
+import com.hepai.mobile.engine.AlignmentFallback
 import com.hepai.mobile.engine.ModelAlignmentState
 import com.hepai.mobile.ui.components.HepaiNotice
 import com.hepai.mobile.ui.components.HepaiNoticeTone
@@ -452,6 +453,7 @@ internal fun ModelAlignmentSheet(
 @Composable
 internal fun AlignmentProgressScreen(
   state: ModelAlignmentState.Running,
+  linearRate: Double?,
   onCancelConfirmed: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -477,7 +479,7 @@ internal fun AlignmentProgressScreen(
               strokeWidth = 6.dp,
             )
             Text(
-              text = stringResource(R.string.align_progress_percent, (progress * 100).toInt()),
+              text = stringResource(R.string.align_progress_percent, (progress * 100).roundToInt()),
               color = colors.onBackground,
               fontSize = 42.sp,
               fontWeight = FontWeight.Bold,
@@ -493,17 +495,33 @@ internal fun AlignmentProgressScreen(
           )
           Spacer(Modifier.height(6.dp))
           Text(stringResource(R.string.align_running_hint), color = HepaiColors.Muted, fontSize = 14.sp)
+          state.fallback?.let { fallback ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+              text =
+                stringResource(
+                  when (fallback) {
+                    AlignmentFallback.SequentialDecode -> R.string.align_fallback_decode
+                    AlignmentFallback.GpuInference -> R.string.align_fallback_gpu
+                  }
+                ),
+              color = HepaiColors.Accent,
+              fontSize = 13.sp,
+            )
+          }
           Spacer(Modifier.height(24.dp))
           Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             AlignmentStage.entries.forEach { stage ->
               val label = when (stage) {
-                AlignmentStage.ReferencePose -> R.string.align_stage_reference
-                AlignmentStage.PracticePose -> R.string.align_stage_practice
-                AlignmentStage.Match -> R.string.align_stage_map
-                AlignmentStage.Timing -> R.string.align_stage_apply
+                AlignmentStage.ReferencePose -> stringResource(R.string.align_stage_reference)
+                AlignmentStage.PracticePose -> if (linearRate != null && linearRate != 1.0) {
+                  stringResource(R.string.align_stage_linear, String.format(Locale.ROOT, "%.2f", linearRate))
+                } else stringResource(R.string.align_stage_practice)
+                AlignmentStage.Match -> stringResource(R.string.align_stage_map)
+                AlignmentStage.Timing -> stringResource(R.string.align_stage_apply)
               }
               AlignmentStepRow(
-                label = stringResource(label),
+                label = label,
                 done = stage < state.stage,
                 active = stage == state.stage,
               )

@@ -12,7 +12,7 @@ import org.junit.Test
 class AlignmentResultStateTest {
   @Test
   fun closingTheSheetKeepsTheResultAndInputChangesInvalidateIt() {
-    val result = result()
+    val result = sampleAlignmentResult()
     val shown = AlignmentResultState().completed(result)
 
     assertTrue(shown.hasValidResult)
@@ -37,14 +37,16 @@ class AlignmentResultStateTest {
 
   @Test
   fun aNewCompletedResultClearsTheStaleFlag() {
-    val result = result()
+    val result = sampleAlignmentResult()
     val state = AlignmentResultState().completed(result).onInputChanged(true).completed(result)
 
     assertTrue(state.hasValidResult)
     assertFalse(state.invalidated)
   }
 
-  private fun result() =
+}
+
+internal fun sampleAlignmentResult() =
     ModelAlignmentResult(
       mirrored = false,
       mirrorMode = "auto",
@@ -71,4 +73,3 @@ class AlignmentResultStateTest {
       referenceDurationMs = 1_000,
       practiceDurationMs = 1_000,
     )
-}

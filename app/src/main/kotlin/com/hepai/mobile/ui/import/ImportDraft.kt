@@ -12,7 +12,9 @@ data class ImportSlotState(
 data class ReadyMedia(
   val reference: VideoAsset,
   val practice: VideoAsset,
-)
+) {
+  val differentDurations get() = reference.durationMs != practice.durationMs
+}
 
 enum class ImportSheetMode { New, Replace, Again }
 

@@ -56,6 +56,18 @@ android {
     }
   }
 
+  // Run instrumentation with release settings without replacing the user's app.
+  if (providers.gradleProperty("hepaiBenchmark").isPresent) {
+    buildTypes.create("benchmark") {
+      initWith(buildTypes.getByName("release"))
+      matchingFallbacks += "release"
+      signingConfig = signingConfigs.getByName("debug")
+      applicationIdSuffix = ".benchmark"
+    }
+    testBuildType = "benchmark"
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("artifacts/oneplus-perf/assets"))
+  }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -94,6 +106,7 @@ dependencies {
 
   implementation(libs.media3.common)
   implementation(libs.media3.exoplayer)
+  implementation(libs.media3.transformer)
   implementation(libs.media3.ui)
   implementation(libs.media3.inspector.frame)
   implementation(libs.androidx.concurrent.futures.ktx)

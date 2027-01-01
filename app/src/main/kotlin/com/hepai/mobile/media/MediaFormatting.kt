@@ -23,6 +23,15 @@ fun formatPreciseTime(timeMs: Long): String {
 fun formatSeconds(durationMs: Long): String =
   String.format(Locale.ROOT, "%.1f", durationMs.coerceAtLeast(0L) / 1000.0)
 
+/** Player clock with one decimal: 0:06.2, 12:03.4. Used on top of the video overlays. */
+fun formatPlaybackTime(timeMs: Long): String {
+  val totalTenths = timeMs.coerceAtLeast(0L) / 100L
+  val minutes = totalTenths / 600L
+  val seconds = (totalTenths / 10L) % 60L
+  val tenths = totalTenths % 10L
+  return String.format(Locale.ROOT, "%d:%02d.%d", minutes, seconds, tenths)
+}
+
 fun formatResolution(width: Int, height: Int): String? =
   if (width > 0 && height > 0) "${width}×${height}" else null
 

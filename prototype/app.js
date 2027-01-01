@@ -1,5 +1,12 @@
 const $=s=>document.querySelector(s),all=s=>Array.from(document.querySelectorAll(s))
 const paths={
+pin:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',minus:'M5 12h14',interval:'M8 4H4v16h4M16 4h4v16h-4M9 12h6',move:'M2 12h20M7 7l-5 5 5 5M17 7l5 5-5 5',
+undo:'M3 10h11a6 6 0 0 1 6 6v2M8 5l-5 5 5 5',redo:'M21 10H10a6 6 0 0 0-6 6v2M16 5l5 5-5 5',
+loop:'M4 12V9a3 3 0 0 1 3-3h13m-3-3 3 3-3 3M20 12v3a3 3 0 0 1-3 3H4m3 3-3-3 3-3',
+film:'M3 5h18v14H3zM7 5v14M17 5v14M3 10h4m10 0h4M3 14h4m10 0h4',
+leftStep:'M5 5v14M19 5l-9 7 9 7',rightStep:'M19 5v14M5 5l9 7-9 7',
+startMark:'M10 4H5v16h5M10 12h10',endMark:'M14 4h5v16h-5M4 12h10',
+
 plus:'M5 12h14M12 5v14',back:'M15 5l-7 7 7 7',next:'M9 6l6 6-6 6',close:'M6 6l12 12M6 18L18 6',swap:'M3 8h17l-5-5M21 16H4l5 5',down:'M6 9l6 6 6-6',reset:'M3 5v6h6M3 11a9 9 0 1 1 1 6',lock:'M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-5',check:'M4 12l5 5L20 6',play:'M6 4L20 12 6 20Z',pause:'M6 5h3v14H6zM15 5h3v14h-3z',demo:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M10 8l6 4-6 4z',spark:'M10 4Q9 13 2 14q7 1 8 8 1-7 8-8-7-1-8-10M18 2q0 4-4 5 4 0 4 4 0-4 4-4-4-1-4-5Z',music:'M9 17V5l11-2v12M9 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M20 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M9 9l11-2',wave:'M3 10v4m4-8v12m5-16v20m5-15v10m4-8v6',tune:'M3 7h4m6 0h8M3 17h8m6 0h4M13 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M17 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0',compare:'M9 4H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5m6 0h5a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-5M12 2v20',info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5M12 7v.5',save:'M12 2v13M6 10l6 6 6-6M3 16v5h18v-5',expand:'M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6',sound:'M3 9v6h4l5 5V4L7 9zM16 8q4 4 0 8M19 5q7 7 0 14',mute:'M3 9v6h4l5 5V4L7 9zM16 9l6 6m0-6-6 6',share:'M12 16V2M7 7l5-5 5 5M6 10H3v11h18V10h-3',home:'M2 11L12 2l10 9M5 9v12h5v-7h4v7h5V9'}
 const icon=(key,w=21)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="${['play','pause'].includes(key)?'currentColor':'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key]}"/></svg>`
 const mark='<svg class="mark" width="32" height="32" viewBox="0 0 36 36" fill="currentColor"><path d="M1 22 11 5h8L8 24q-3 5-7 1zM9 31 24 5h8l-6 10h8L24 32h-8l6-10h-1l-5 9z"/></svg>'
@@ -13,14 +20,14 @@ const actions=(left,right='')=>`<footer class="actions">${left}${right}</footer>
 const bar=(title,back='home',end='')=>`<header class="bar">${ib(back,'back','返回')}<h3>${title}</h3>${end||'<span></span>'}</header>`
 const clamp=(n,a,b)=>Math.min(b,Math.max(n,a)),clock=n=>'00:'+String(Math.floor(n)).padStart(2,'0')
 const asset=id=>id[0]==='p'?'practice':'reference'
-const defaults=()=>({ids:['r18','p19'],ranges:[[0,20],[0,20]],mode:0,mirror:0,fps:10,speed:20,source:0,volume:65,quality:1})
-let state=defaults(),screen='home',modal='',slots=[],target=0,playing=false,compare=false,before=false,muted=true,swapped=false,position=0,raf,tick=0,timer,progress=0,notice,settings,offset=0,advanced=false
+const defaults=()=>({ids:['r18','p19'],offset:0,ranges:[[0,20],[0,20]],edits:[],mode:0,mirror:0,fps:10,speed:20,source:0,volume:65,quality:1})
+let state=defaults(),screen='home',modal='',slots=[],target=0,playing=false,compare=false,before=false,muted=true,swapped=false,position=0,raf,tick=0,timer,progress=0,notice,settings,advanced=false
 let recent=[]
 try{recent=JSON.parse(localStorage.getItem('hp-v1')||'[]')}catch{}
 const scenes=[
-['home','首页','从一支舞开始','点「开始合拍」选择视频，或用「体验示例」直接进入片段确认。'],
+['home','首页','从一支舞开始','点「开始合拍」选择视频，或用「体验示例」直接查看合拍效果。'],
 ['import','选择视频','分清两段素材','试试先选示范，再选自己的视频。选反了可以直接交换。'],
-['edit','确认片段','自由调整示范小窗','拖动小窗移动位置，拉左下角或双指缩放。单击交换画面，双击恢复默认大小和位置。'],
+['edit','调整对齐','只对齐选中的一段','滑动任一轨道浏览画面，拉动绿色手柄调整共同区间。点中间的时长，循环预览这段动作。'],
 ['align','智能对齐','等待时也能退出','试试取消、保留片段，或模拟动作识别不完整的情况。'],
 ['result','效果对比','切换前后效果','长按大画面查看原片，松开恢复。点「对比」可并排看示范和成片。'],
 ['export','保存作品','选择导出规格','检查画幅和清晰度，试试中途取消后继续导出。'],
@@ -28,7 +35,7 @@ const scenes=[
 function guide(){
  const n=({library:0,render:5})[screen]??scenes.findIndex(x=>x[0]===screen)
  $('#nav').innerHTML=brand+'<div class="overline">移动端交互原型　/　01</div><nav>'+scenes.map(([k,t],i)=>btn('go-'+k,'<span>0'+(i+1)+'</span>'+t,i===n?'active':'')).join('')+'</nav>'+btn('home',icon('reset',17)+'回到首页','alt')
- $('#tips').innerHTML='<div class="overline">体验提示　0'+(n+1)+' / 07</div><h2>'+scenes[n][2]+'</h2><p>'+scenes[n][3]+'</p>'+(n===3?btn('fail','模拟识别异常 '+icon('next',15),'alt'):'')+'<hr><footer>使用内置的 20 秒视频演示。对齐、导出和分享为模拟操作，草稿仅保存在当前浏览器。</footer>'
+ $('#tips').innerHTML='<div class="overline">体验提示　0'+(n+1)+' / 07</div><h2>'+scenes[n][2]+'</h2><p>'+scenes[n][3]+'</p>'+(n===3?btn('fail','模拟识别异常 '+icon('next',15),'alt'):'')+(screen==='edit'?timelineGuide():'')+'<hr><footer>使用内置的 20 秒视频演示。对齐、导出和分享为模拟操作，草稿仅保存在当前浏览器。</footer>'
 }
 function size(){document.body.style.setProperty('--scale',Math.min(1.08,(innerHeight-58)/844,(innerWidth-50)/390))}
 size();addEventListener('resize',size)
@@ -42,7 +49,7 @@ function works(){
  return works.filter(x=>!recent.length||!x.title||x.done)
 }
 function list(limit=10){
- return works().slice(0,limit).map(({state:s,done,title,when},i)=>btn('work-'+i,`<img src="assets/${s.ids[1]}.jpg"><div class="grow"><strong>${title||'我的跟跳'}</strong><small>${when||(done?'刚刚保存':'本机草稿')}　·　${clock(s.ranges[0][1]-s.ranges[0][0])}</small></div><span class="chip ${done?'':'on'}">${done?'已对齐':'继续'}</span>`,'work')).join('')
+ return works().slice(0,limit).map(({state:s,done,title,when},i)=>btn('work-'+i,`<img src="assets/${s.ids[1]}.jpg"><div class="grow"><strong>${title||'我的跟跳'}</strong><small>${when||(done?'刚刚保存':'本机草稿')}　·　${clock(sampleLength)}</small></div><span class="chip ${done?'':'on'}">${done?'已对齐':'继续'}</span>`,'work')).join('')
 }
 function home(){return `<div class="page home scroll"><div class="between homeTop">${brand}<div class="local">${icon('lock',15)}本机处理</div></div>
 <div class="headline"><h1>跟上每一拍</h1><p>选两段视频，自动对齐动作节奏</p>${primary('new',icon('plus',23)+'开始合拍')}${btn('demo',icon('demo',18)+'体验示例','wide example')}</div>
@@ -66,7 +73,7 @@ function importer(){
  const ready=slots.every(Boolean)
  const left=ready?secondary('swap',icon('swap',17)+'交换视频'):
   !slots[0]?secondary('reuse',icon('reset',16)+'用上次示范'):'<small>还差我的视频</small>'
- const next=screen==='edit'?'应用更换':'确认片段'+icon('next',16)
+ const next=screen==='edit'?'应用更换':'查看效果'+icon('next',16)
  sheet('import',screen==='edit'?'更换视频':screen==='done'?'再练一次':'选择视频',
   copy.join('<div class="slotGap"></div>')+
   `<div class="note row">${icon('info',16)}${screen==='done'?'已沿用示范片段和对齐设置':'建议选同一段舞，尽量保持全身入画。'}</div>`,
@@ -80,39 +87,51 @@ function picker(i){
 function slide(id,value,min,max,step=1){
  return `<input type="range" id="${id}" aria-label="${({seek:'播放进度',vol:'音量',speed:'速度范围',shift:'偏移'})[id]}" min="${min}" max="${max}" step="${step}" value="${value}" style="--v:${100*(value-min)/(max-min)}%">`
 }
-function tracks(){return state.ids.map((id,i)=>`<div class="track" style="--tone:var(--${i?'lime':'violet'})"><div class="between"><b>${i?'我的视频':'示范视频'}</b><small class="num"></small></div><div class="film" data-idx="${i}" style="background-image:url(assets/${asset(id)}-strip.jpg)"><div class="selection"><div class="handle" data-end="0"></div><div class="handle" data-end="1"></div></div><i class="cursor"></i></div></div>`).join('')}
-function syncTracks(){
- all('.track').forEach((el,i)=>{
- const [a,b]=state.ranges[i]
- el.querySelector('small').textContent=a.toFixed(1)+' – '+b.toFixed(1)+' s'
- Object.assign(el.querySelector('.selection').style,{left:a*5+'%',right:(20-b)*5+'%'})
- el.querySelector('.cursor').style.left=(a+position*(b-a))*5+'%'
- })
+function timelineGuide(){
+ return '<hr><h4>调整两段视频的起点</h4><p>切到「移轨」，左右拖动任意一轨，另一轨保持原位。点「波形」对照节拍，用左右按钮微调 0.05 秒。</p><hr><h4>查看细节</h4><p>双指缩放或点 − / ＋。点倍率聚焦选区，点刻度左侧的展开图标查看全片。</p>'
 }
-const duration=()=>state.ranges[0][1]-state.ranges[0][0]
+const duration = () => sampleLength
+let resultBack = 'home'
+let resultFromEditor = false
+function commitSelection(){
+ const [start,end] = state.ranges[1]
+ const keep = []
+ for (const part of state.edits) {
+   if (part.end<=start || part.start>=end) keep.push(part)
+   else {
+     if (part.start<start) keep.push({...part,end:start})
+     if (part.end>end) keep.push({...part,start:end})
+   }
+ }
+ state.edits = [...keep,{start,end,offset:state.offset}]
+ resultFromEditor = true
+ position = start / duration()
+ remember()
+}
 function viewer(){
  const out=screen==='result'
+ const hasResult = state.edits.length>0
  const tool=(a,k,t,on=false)=>btn(a,icon(k,21)+t,on?'lime':'')
  const layer=(i,small)=>`<div class="layer ${small?'float':''}" data-layer="${i}"><video muted playsinline preload="auto" src="assets/${asset(state.ids[i])}-20s.mp4"></video>${i&&out?'<video muted playsinline preload="auto" src="assets/result-20s.mp4"></video>':''}<label></label></div>`
- return `<div class="page scroll ${out?'result':''}">${bar(out?'合拍效果':'确认片段',out?'edit':'leave',out?btn('home',icon('home',21),'icon','aria-label="首页"'):btn('replace','更换视频','link'))}
- <div class="viewer ${compare?'side':''}">${compare?layer(0,false)+layer(1,false):layer(swapped?0:1,false)+layer(swapped?1:0,true)}</div>
- <audio preload="auto"></audio><div class="player num">${ib('play','play','播放或暂停')}<span id="now"></span>${slide('seek',position,0,1,0.001)}<span id="len" class="muted"></span>${ib('sound',muted?'mute':'sound','切换声音')}</div>
- ${out?'<div class="tabs">'+btn('before','原片')+btn('after','对齐后')+'</div>':''}
- <div class="trim">${out?'':tracks()}
+ return `<div class="page scroll ${out?'result':'editing'}">${bar(out?'合拍效果':'调整对齐',out?'backPreview':'leave',out?btn('home',icon('home',21),'icon','aria-label="首页"'):btn('replace','更换视频','link'))}
+ <div class="viewer ${compare?'side':''}">${compare?layer(0,false)+layer(1,false):layer(swapped?0:1,false)+layer(swapped?1:0,true)}${out?'':btn('sound',icon(muted?'mute':'sound',18),'monitor','aria-label="切换声音"')}</div>
+ <audio preload="auto"></audio>${out?`<div class="player num">${ib('play','play','播放或暂停')}<span id="now"></span>${slide('seek',position,0,1,0.001)}<span id="len" class="muted"></span>${ib('sound',muted?'mute':'sound','切换声音')}</div>`:editorTransport()}
+ ${out&&hasResult?'<div class="tabs">' +btn('before','原片')+btn('after','对齐后')+'</div>':''}
+ ${out?'':timelineMarkup()}<div class="trim">
  <div class="tools">${out?
- tool('compare','compare',compare?'小窗':'对比',compare)+tool('music','music','配乐')+tool('edit','tune','调整')+tool('detail','info','详情')+action('export',icon('save',17)+'保存','aria-label="保存到相册"'):
- tool('audio','wave','音频辅助')+tool('options','tune','对齐设置')+action('align',icon('spark',18)+'智能对齐')}</div></div></div>`
+ tool('compare','compare',compare?'小窗':'对比',compare)+tool('music','music','配乐')+tool('edit','tune','调整')+(hasResult?tool('detail','info','详情'):'')+action('export',icon('save',17)+'保存','aria-label="保存到相册"'):
+ tool('audio','wave','波形')+tool('options','tune','对齐设置')+action('align',icon('spark',18)+'智能对齐')}</div></div></div>`
 }
 function audioSrc(){
  const a=$('audio');if(!a)return
- const ref=screen==='result'?state.source===0:false
- const file=screen==='result'&&!ref&&!before?'result':asset(state.ids[ref?0:1])
+ const ref=screen==='result'?state.source===0:editor.mode==='move'&&editor.lane===0
+ const file=asset(state.ids[ref?0:1])
  if(a.dataset.src!==file){a.src='assets/'+file+'-audio.m4a';a.dataset.src=file}
  a.dataset.i=ref?0:1;a.volume=state.volume/100;a.muted=muted||screen==='result'&&state.source===2
  $('[data-a="sound"]').innerHTML=icon(a.muted?'mute':'sound')
 }
 function showBefore(v){
- before=v
+ before=v||!state.edits.length
  all('.layer').forEach(l=>{
  const i=+l.dataset.layer
  l.querySelector('label').textContent=i?(screen==='result'?before?'原片':'对齐后':'我的视频'):'示范'
@@ -122,30 +141,67 @@ function showBefore(v){
  audioSrc();sync(true);if(playing)$('audio').play().catch(()=>{})
 }
 function sync(force=false){
- if(!$('#seek'))return
- const t=duration()
+ if(!$('#now'))return
+ const edit=screen==='edit'
+ const t=edit ? editor.inspect ?? editor.time : position*duration()
+ const part=edit ? null : state.edits.find(piece=>t>=piece.start && t<piece.end)
+ const refTime=edit ? t : t+(part?.offset ?? 0)
+ const practiceTime=edit ? t-state.offset : t
  all('video,audio').forEach(e=>{
- const i=+(e.parentElement.dataset.layer||e.dataset.i||0)
- let [a,b]=state.ranges[i]
- const time=a+position*(b-a)
- e.playbackRate=clamp((b-a)/t,.25,4)
- if(force||Math.abs(e.currentTime-time)>.18)e.currentTime=clamp(time,a,b-.01)
+   const practice=+(e.parentElement.dataset.layer||e.dataset.i||0)
+   const time=practice ? practiceTime : refTime
+   const visible=time>=0 && time<sampleLength
+   if (e.tagName==='VIDEO' && practice && !edit) {
+     const aligned=e===e.parentElement.querySelectorAll('video')[1]
+     e.style.visibility=aligned===Boolean(part&&!before)?'visible':'hidden'
+   }
+   if (e.tagName==='VIDEO') e.parentElement.classList.toggle('outside',time<0||time>sampleLength)
+   if(force||Math.abs(e.currentTime-time)>.15)e.currentTime=clamp(time,0,sampleLength-.01)
+   if (!visible && !e.paused) e.pause()
+   if (playing && visible && e.paused) e.play().catch(()=>{})
  })
- $('#seek').value=position;$('#seek').style.setProperty('--v',position*100+'%')
- $('#now').textContent=clock(t*position);$('#len').textContent=clock(t);syncTracks()
+ if(edit){
+   $('#now').textContent=stamp(t)
+   syncTracks()
+ }else{
+   $('#seek').value=position
+   $('#seek').style.setProperty('--v',position*100+'%')
+   $('#now').textContent=clock(t)
+   $('#len').textContent=clock(duration())
+ }
 }
 function pause(){
- playing=false;cancelAnimationFrame(raf);all('video,audio').forEach(v=>v.pause())
+ playing=false
+ cancelAnimationFrame(raf)
+ all('video,audio').forEach(v=>v.pause())
  if($('[data-a="play"]'))$('[data-a="play"]').innerHTML=icon('play')
 }
 function play(){
  if(playing){pause();return}
- if(position>=.999)position=0
- playing=true;sync(true);all('video,audio').forEach(v=>v.play().catch(()=>{}));$('[data-a="play"]').innerHTML=icon('pause')
+ const edit=screen==='edit'
+ const [a,b]=edit&&editor.loop ? state.ranges[0] : edit ?
+   [Math.min(0,state.offset),Math.max(20,20+state.offset)] : [0,duration()]
+ if(edit)audioSrc()
+ if(edit && (editor.time>=b-.01||editor.time<a))editor.time=a
+ if(!edit && position>=.999)position=0
+ playing=true
+ sync(true)
+ $('[data-a="play"]').innerHTML=icon('pause')
  let last=performance.now()
- function frame(now){if(!playing)return;position+=(now-last)/1000/duration();last=now
- if(position>=1){position=0;sync(true);all('video,audio').forEach(v=>v.play().catch(()=>{}))}
- sync();raf=requestAnimationFrame(frame)}
+ function frame(now){
+   if(!playing)return
+   const elapsed=(now-last)/1000
+   last=now
+   if(edit) editor.time+=elapsed
+   else position+=elapsed/duration()
+   const restart=edit ? editor.time>=b : position>=1
+   if(restart){
+     if(edit)editor.time=a
+     else position=0
+   }
+   sync(restart)
+   raf=requestAnimationFrame(frame)
+ }
  raf=requestAnimationFrame(frame)
 }
 function choice(a,title,desc,on){
@@ -157,26 +213,13 @@ function options(){
  (advanced?'镜像方向'+group('mirror',['自动','同侧','镜像'],settings.mirror)+'采样率'+group('fps',['5 fps','10 fps','15 fps'],[5,10,15].indexOf(settings.fps))+(!settings.mode?'<div class="between">速度范围<small id="bounds">'+(100-settings.speed)+'% – '+(100+settings.speed)+'%</small></div>'+slide('speed',settings.speed,5,50,5):''):'')+'</div>',
   actions(secondary('resetOptions',icon('reset',16)+'恢复默认'),action('set','完成')))
 }
-function audioSheet(){
- const wave=i=>`<b>${i?'我的视频 · 可拖动':'示范视频 · 固定'}</b><div class="wave" ${i?'id="moving"':''}><img src="assets/${asset(state.ids[i])}-wave.svg"></div>`
- sheet('audio','音频辅助',wave(0)+wave(1)+'<div class="between">'+btn('minus','− 0.05s','chip')+'<b id="offset" class="num"></b>'+btn('plus','+ 0.05s','chip')+'</div>'+slide('shift',offset,-15,15,.05)+'<p id="overlap"></p><p>应用后会用重叠部分替换两个视频的选区。</p>',
-  actions(secondary('zero',icon('reset',16)+'重置偏移'),action('apply','应用重叠区间')))
- updateOffset(offset)
-}
-function updateOffset(v){
- offset=Math.round(clamp(v,-15,15)*20)/20
- $('#moving img').style.transform='translateX('+offset*5+'%)'
- $('#offset').textContent=(offset>0?'+':'')+offset.toFixed(2)+' s'
- $('#overlap').textContent='重叠时长 '+(20-Math.abs(offset)).toFixed(2)+' 秒'
- $('#shift').value=offset;$('#shift').style.setProperty('--v',(offset+15)/.3+'%')
-}
 function music(){
  sheet('music','配乐','<div class="stack">'+['示范视频原声','我的视频原声','静音'].map((x,i)=>choice('src-'+i,x,'',i===settings.source)).join('')+
  (settings.source===2?'':'<div class="between section">音量<span id="volume">'+settings.volume+'%</span></div>'+slide('vol',settings.volume,0,100))+'</div>',
   actions(settings.source===2?'<small>视频将静音</small>':secondary('listen',icon('play',16)+'试听'),action('saveMusic','应用配乐')))
 }
 function summary(){
- sheet('detail','对齐详情','<div class="stack"><p>示例分析结果</p>'+[['对齐方式',state.mode?'紧跟示范':'自然流畅'],['片段时长',duration().toFixed(1)+' 秒'],['变速范围','0.80× – 1.21×'],['示范动作识别率','99%'],['我的动作识别率','98%']].map(([k,v])=>'<div class="between"><span class="muted">'+k+'</span><b>'+v+'</b></div>').join('')+
+ sheet('detail','对齐详情','<div class="stack"><p>示例分析结果</p>'+[['对齐方式',state.mode?'紧跟示范':'自然流畅'],['片段时长',selectionLength().toFixed(1)+' 秒'],['变速范围','0.80× – 1.21×'],['示范动作识别率','99%'],['我的动作识别率','98%']].map(([k,v])=>'<div class="between"><span class="muted">'+k+'</span><b>'+v+'</b></div>').join('')+
  '<div class="section">动作时间映射</div><svg width="100%" viewBox="0 0 340 125"><path d="M1 1V122H339 M1 41H339M1 82H339" fill="none" stroke="#fff2"/><path d="M1 120L339 2" stroke="#a8a8b0" stroke-dasharray="5 5"/><path d="M1 120C70 113 95 90 127 70S167 70 210 44S295 27 337 2" fill="none" stroke="#cefa56" stroke-width="3"/></svg><small>绿色为调整后，虚线为原速。识别率仅代表可识别的人体画面占比。</small></div>',actions('',secondary('close','返回预览')))
 }
 function process(exporting){
@@ -189,7 +232,7 @@ function run(){
  if(modal)return
  let now=performance.now()
  progress+=(now-tick)/(exp?34:56);tick=now
- if(progress>=100){clearInterval(timer);if(exp)remember(true);openPage(exp?'done':'result');return}
+ if(progress>=100){clearInterval(timer);if(exp)remember(true);else commitSelection();openPage(exp?'done':'result');return}
  $('.ring').style.setProperty('--v',progress+'%');$('.ring div').textContent=Math.floor(progress)+'%'
  const steps=all('.steps .row')
  steps.forEach((el,i)=>{const phase=Math.floor(progress*steps.length/100)-i;el.className='row '+(phase<0?'muted':phase>0?'lime':'');el.firstChild.innerHTML=phase>0?icon('check',14):''})
@@ -202,6 +245,7 @@ function exportSheet(){
   actions(secondary('backResult',icon('back',16)+'返回预览'),action('render',icon('save',17)+'开始导出')),'backResult')
 }
 function openPage(key,auto=true){
+ if(screen==='edit')editor.unmount?.()
  resetPointers()
  clearTimeout(notice);$('#toast').textContent=''
  clearInterval(timer);pause();close();screen=key;guide()
@@ -210,26 +254,48 @@ function openPage(key,auto=true){
  $('#screen').innerHTML=key==='home'||key==='import'?home():key==='library'?'<div class="page">'+bar('最近练习')+'<div class="padded scroll">'+list()+'</div></div>':key==='done'?done():['align','render'].includes(key)?process(key==='render'):viewer()
  if(key==='import'){slots=[null,null];importer()}
 
- if(['result','edit','export'].includes(key)){showBefore(before);mountWindow();if(auto&&key==='result'){play();if(!window.hintSeen){toast('长按画面看原片，松开看对齐后');window.hintSeen=true}}}
+ if(key==='edit')mountTimeline()
+ if(['result','edit','export'].includes(key)){showBefore(before);mountWindow();if(auto&&key==='result'){play();if(state.edits.length&&!window.hintSeen){toast('长按画面看原片，松开看对齐后');window.hintSeen=true}}}
  if(['align','render'].includes(key))run()
 }
 function go(k){
  const pip=state.pip
+ editor.unmount?.();editor=initialEditor();resultBack='home';resultFromEditor=false
  if(k==='export'){openPage('result',false);act('export');return}
  state=defaults();position=0;muted=true;compare=swapped=before=false
  if(k==='edit'||k==='result')state.pip=pip
+ if(k==='edit'){
+   setSelection(5.2,11.6,.65)
+   editor.time=8.4;editor.span=12
+ }
+ if(k==='result'){state.edits=[{start:0,end:20,offset:0}];resultFromEditor=true}
  openPage(k)
 }
 function act(a){
  const [key,val]=a.split('-'),n=+val
  switch(key){
  case 'go':return go(val)
- case 'work':{const w=works()[n];state=structuredClone(w.state);return openPage(w.done?'result':'edit')}
+ case 'work':{
+   const w=works()[n]
+   state={...defaults(),...structuredClone(w.state)}
+   editor=initialEditor()
+   if(w.state.offset==null)setSelection(...state.ranges[0],stepTime(state.ranges[0][0]-state.ranges[1][0]))
+   if(w.done && (w.title||w.state.edits==null))state.edits=[{start:0,end:20,offset:0}]
+   resultBack=screen;resultFromEditor=false
+   return openPage('result')
+ }
  case 'new':return go('import')
- case 'home':if(screen==='result')remember(true);return openPage('home')
- case 'library':case 'edit':case 'render':case 'result':case 'done':return openPage(key)
- case 'leave':remember();openPage('home');return toast('练习已保存，可从首页继续')
- case 'demo':state=defaults();return go('edit')
+ case 'home':if(screen==='result')remember(state.edits.length>0);return openPage('home')
+ case 'edit':resultFromEditor=false;return openPage('edit')
+ case 'library':case 'render':case 'result':case 'done':return openPage(key)
+ case 'leave':
+   remember();position=clamp((editor.time-state.offset)/20,0,1)
+   return openPage('result',false)
+ case 'backPreview':
+   if(resultFromEditor){resultFromEditor=false;return openPage('edit',false)}
+   if(resultBack==='import'){openPage('import');slots=state.ids.slice();return importer()}
+   return openPage(resultBack)
+ case 'demo':editor=initialEditor();resultBack='home';resultFromEditor=false;state=defaults();position=0;return openPage('result')
  case 'return':return importer()
  case 'close':if(modal==='music'){$('audio').pause();audioSrc()}if(screen==='import')return openPage('home');return close()
  case 'again':slots=[state.ids[0],null];return importer()
@@ -238,14 +304,23 @@ function act(a){
  case 'swap':slots.reverse();return importer()
  case 'pick':return picker(n)
  case 'choose':slots[target]=val;return importer()
- case 'ready':
- slots.forEach((id,i)=>{if(state.ids[i]!==id||screen==='done'&&i===1)state.ranges[i]=[0,20]})
- state.ids=slots.slice();position=0;remember();return openPage('edit')
+ case 'ready':{
+   const replace=screen==='edit'
+   if(screen==='done'||slots.some((id,i)=>id!==state.ids[i])){
+     const range=screen==='done'&&state.ids[0]===slots[0]?state.ranges[0]:[0,20]
+     editor.unmount?.();setSelection(...range,0);state.edits=[];editor=initialEditor()
+   }
+   state.ids=slots.slice();position=0;remember()
+   resultFromEditor=replace
+   if(!replace)resultBack='import'
+   return openPage('result')
+ }
  case 'play':return play()
  case 'sound':if(screen==='result'&&state.source===2)return act('music');muted=!muted;audioSrc();if(!muted&&!playing)play();return
- case 'audio':offset=0;return audioSheet()
- case 'minus':case 'plus':case 'zero':return updateOffset(key==='zero'?0:offset+(key==='plus'?.05:-.05))
- case 'apply':state.ranges=[[Math.max(0,offset),Math.min(20,20+offset)],[Math.max(0,-offset),Math.min(20,20-offset)]];position=0;openPage('edit');return toast('重叠区间已应用')
+ case 'audio':case 'lane':case 'modeTrim':case 'modeMove':case 'full':case 'fit':
+ case 'zoomOut':case 'zoomIn':case 'earlier':case 'later':case 'zero':
+ case 'undo':case 'redo':case 'startHere':case 'endHere':case 'previewRange':
+   return editAction(key,n)
  case 'options':advanced=false;settings=structuredClone(state);return options()
  case 'advanced':advanced=!advanced;return options()
  case 'mode':case 'mirror':case 'fps':settings[key]=key==='fps'?[5,10,15][n]:n;return options()
@@ -281,7 +356,6 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&
 document.addEventListener('input',e=>{
  const el=e.target,v=+el.value;el.style.setProperty('--v',(v-el.min)/(el.max-el.min)*100+'%')
  if(el.id==='seek'){position=v;sync(true)}
- if(el.id==='shift')updateOffset(v)
  if(el.id==='speed'){settings.speed=v;$('#bounds').textContent=(100-v)+'% – '+(100+v)+'%'}
  if(el.id==='vol'){settings.volume=v;$('#volume').textContent=v+'%';$('audio').volume=v/100}
 })
@@ -379,8 +453,8 @@ function distance(){
  return Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))
 }
 document.addEventListener('pointerdown',e=>{
- const el=e.target.closest('.film,.viewer,#moving')
- if(!el||e.button!==0)return
+ const el=e.target.closest('.viewer')
+ if(!el||e.button!==0||e.target.closest('button'))return
  const pip=e.target.closest('.float')
  if(drag){
   if(!drag.pip||drag.el!==el||touches.size>=2)return
@@ -393,7 +467,7 @@ document.addEventListener('pointerdown',e=>{
   return
  }
  el.setPointerCapture(e.pointerId)
- drag={el,id:e.pointerId,x:e.clientX,y:e.clientY,rect:el.getBoundingClientRect(),prev:before,off:offset}
+ drag={el,id:e.pointerId,x:e.clientX,y:e.clientY,rect:el.getBoundingClientRect(),prev:before}
  if(pip){
   touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
   drag.pip=pip
@@ -401,14 +475,12 @@ document.addEventListener('pointerdown',e=>{
   drag.corner=!!e.target.closest('.corner')
   if(drag.corner)pip.classList.add('resizing')
  }else if(el.matches('.viewer')){
-  if(screen==='result')hold=setTimeout(()=>{if(drag){drag.held=true;showBefore(true)}},320)
- }else if(el.matches('.film')){
-  pause();drag.end=e.target.dataset.end;move(e)
+  if(screen==='result'&&state.edits.length)hold=setTimeout(()=>{if(drag){drag.held=true;showBefore(true)}},320)
  }
 })
 function move(e){
  if(!drag)return
- const {el,x,y,pip,rect,off,end,geometry}=drag,dx=e.clientX-x,dy=e.clientY-y
+ const {el,x,y,pip,rect,geometry}=drag,dx=e.clientX-x,dy=e.clientY-y
  if(pip){
   if(!touches.has(e.pointerId))return
   touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
@@ -427,13 +499,7 @@ function move(e){
  }
  if(e.pointerId!==drag.id)return
  if(Math.hypot(dx,dy)>5)drag.moved=true
- if(el.id==='moving')updateOffset(off+20*dx/rect.width)
- else if(el.matches('.film')){
- const r=state.ranges[+el.dataset.idx],v=clamp(Math.round((e.clientX-rect.x)/rect.width*200)/10,0,20)
- if(end!==undefined){r[end]=+end?Math.max(v,r[0]+1):Math.min(v,r[1]-1);position=+end}
- else position=clamp((v-r[0])/(r[1]-r[0]),0,1)
- sync(true)
- }
+
 }
 document.addEventListener('pointermove',move)
 function release(e){
@@ -452,5 +518,5 @@ function release(e){
 }
 for(const event of ['pointerup','pointercancel','lostpointercapture'])document.addEventListener(event,release)
 
-document.addEventListener('keydown',e=>{if(e.code==='Escape'){if(modal)$('#overlay button').click();else if(['align','render'].includes(screen))act('stop');else if(screen==='edit')act('leave');else openPage('home')}if(e.code==='Space'&&!modal&&$('#seek')&&e.target===document.body){e.preventDefault();play()}})
-go('home')
+document.addEventListener('keydown',e=>{if(e.code==='Escape'){if(modal)$('#overlay button').click();else if(['align','render'].includes(screen))act('stop');else if(screen==='edit')act('leave');else if(screen==='result')act('backPreview');else openPage('home')}if(e.code==='Space'&&!modal&&$('#now')&&e.target===document.body){e.preventDefault();play()}})
+go(window.timelineDemo || location.hash==='#timeline' ? 'edit' : 'home')

@@ -32,7 +32,7 @@ data class AlignmentSettings(
   }
 }
 
-/** 这两个字段变化会要求重新提取姿态；模式 / 速度改动只重算时序。 */
+/** 采样率改变需重新提取姿态，镜像改变只需重新匹配；模式 / 速度改动只重算时序。 */
 fun AlignmentSettings.rawAnalysisInputsChanged(other: AlignmentSettings): Boolean =
   fps != other.fps || mirror != other.mirror
 

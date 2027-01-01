@@ -1,6 +1,10 @@
 # hepai-mobile 交接（新会话入口）
 
-更新时间：2026-12-27。新会话先读本文件，再读 [README.md](../README.md)、[docs/environment.md](environment.md) 和 [docs/lumo-ui.md](lumo-ui.md)。
+更新时间：2027-01-01。新会话先读本文件，再读 [README.md](../README.md)、[docs/environment.md](environment.md) 和 [docs/lumo-ui.md](lumo-ui.md)。
+
+> 2027-01-01 真机修复：Xiaomi 17（Android 17 / API 37）上顺序解码校验发现练习轨末尾少一个采样点（51.007s 选区的最后一个目标在 51.000s），触发整轨 FrameExtractor 回退，51s 视频长时间停在进度页。现在末尾 250ms 内的尾部缺口直接截短（至少保留 5 帧）并发日志，只有更大缺口或真实异常才回退。真机复测顺序解码成功。
+>
+> 最新状态：已接入真实编码导出、线性对齐、姿态缓存与顺序解码、对齐结果撤销、本地草稿保存与切后台自动保存、项目删除。Photo Picker URI 在选片和保存时会申请持久化读取权限；当前保留一个最近草稿。以下 2026-12-27 的段落保留当时的实现背景，部分“下一步”已经完成。
 
 ## 一句话现状
 
@@ -62,7 +66,7 @@
 - 首页：以 `Hepai.html` 设计稿为准，保留舞蹈主视觉、主按钮、体验示例、最近练习空态行和「继续上次对齐」入口；有草稿时新建先确认。（2026-12-27 晚设计稿对齐覆盖了此前“移除 Hero”的结论。）
 - 选片抽屉：Material3 `ModalBottomSheet`，两个槽位（参考 / 跟跳原片）调用 `ActivityResultContracts.PickVisualMedia()` 的 `VideoOnly`，不申请相册存储权限，系统 Photo Picker 不可用时回退文档选择器。抽屉放在 `HepaiApp` 根层（新建 / 更换素材共用），编辑 `importDraft` 副本；取消 / 返回不提交。素材卡片、关闭按钮、下一步主按钮已换成 Lumo 组件。
 - `media/VideoMetadataLoader.kt`：读显示名、时长、宽高、旋转和首帧缩略图（API 29+ 优先 `ContentResolver.loadThumbnail`）；读不到时长或宽高直接失败。
-- Photo Picker 返回的 URI 只在当前进程内可用，没有持久化权限，也没有复制进应用存储。
+- Photo Picker 返回的 URI 在选片和保存时会调用 `takePersistableUriPermission`，草稿通过应用私有文件 `saved-project.json` 恢复；素材目前仍引用原 URI，不复制进应用存储。
 
 ### 2. UI 基础：Lumo UI
 
@@ -268,7 +272,7 @@
 1. **真实导出与分享**：把 `ExportScreen` 的演示进度换成 Media3 Transformer 编码（映射变速 + 配乐选择 + 清晰度），写入 MediaStore 并用 FileProvider / 系统分享；完成页去掉“模拟导出”标注。
 2. **工作台时间线回写**：把效果对比页的映射变速能力接到工作台预览，而不只作用于结果页。
 3. **真机与引擎一致性**：在真机上测 1080p / 4K、长时间素材；继续评估 MediaPipe 颜色 / 版本差异；确认是否需要统一解码路径。
-4. **项目状态与持久化**：项目列表、自动保存、撤销 / 重做、把素材复制进应用存储；现在模型结果、区间、波形和视频都只在内存 / 单次流程里。
+4. **项目状态与持久化**：当前支持单个草稿的本地保存、恢复、退出提示和切后台自动保存；后续可补多项目列表，以及把素材复制进应用存储。
 5. **Lumo 深化 / 测试**：迁移 Lumo ModalBottomSheet / TopBar，视需要切到 Lumo 默认黑白主题；补模型对齐与滑动手势的 UI / instrumented 测试；横屏 / 平板布局。
 6. **时间线细节**：若需要绝对固定 px/s 或“拖动轨道即 seek”，先和用户确认交互取舍再改。
 

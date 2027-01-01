@@ -3,13 +3,11 @@ package com.hepai.mobile.ui.export
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,20 +21,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,14 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hepai.mobile.ExportSummary
-import com.hepai.mobile.ResultAudioSource
 import com.hepai.mobile.R
 import com.hepai.mobile.media.VideoAsset
 import com.hepai.mobile.media.formatDuration
 import com.hepai.mobile.ui.components.HepaiPillAction
-import com.hepai.mobile.ui.components.HepaiSheetActions
-import com.hepai.mobile.ui.components.HepaiSheetHandle
-import com.hepai.mobile.ui.components.HepaiSheetHeader
 import com.hepai.mobile.ui.components.HepaiTextButton
 import com.hepai.mobile.ui.theme.HepaiColors
 
@@ -68,12 +54,12 @@ fun DoneScreen(
   practice: VideoAsset?,
   export: ExportSummary,
   onHome: () -> Unit,
-  onShareDemo: () -> Unit,
+  onBack: () -> Unit,
+  onShare: () -> Unit,
   onAgain: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var showShare by rememberSaveable { mutableStateOf(false) }
-  BackHandler(enabled = !showShare) { onHome() }
+  BackHandler(onBack = onBack)
   val colors = MaterialTheme.colorScheme
 
   Column(
@@ -141,7 +127,7 @@ fun DoneScreen(
       Text(
         text = stringResource(
           R.string.export_done_meta,
-          export.quality.label,
+          if (export.encodedShortSide > 0) "${export.encodedShortSide}p" else export.quality.label,
           formatDuration(export.durationMs),
         ),
         color = HepaiColors.Muted,
@@ -178,7 +164,7 @@ fun DoneScreen(
       )
       HepaiTextButton(
         text = stringResource(R.string.done_share),
-        onClick = { showShare = true },
+        onClick = onShare,
         leadingIcon = {
           Icon(
             painterResource(R.drawable.ic_share),
@@ -203,75 +189,4 @@ fun DoneScreen(
     }
   }
 
-  if (showShare) {
-    ShareSheet(
-      onShareDemo = {
-        showShare = false
-        onShareDemo()
-      },
-      onDismiss = { showShare = false },
-    )
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ShareSheet(
-  onShareDemo: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  val sheetState =
-    rememberBottomSheetState(
-      initialValue = SheetValue.Hidden,
-      enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-  ModalBottomSheet(
-    onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    containerColor = HepaiColors.Panel,
-    tonalElevation = 0.dp,
-    scrimColor = HepaiColors.Scrim,
-    dragHandle = { HepaiSheetHandle() },
-  ) {
-    HepaiSheetHeader(
-      title = stringResource(R.string.share_sheet_title),
-      onClose = onDismiss,
-    )
-    Text(
-      text = stringResource(R.string.share_note),
-      modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
-      fontSize = 14.sp,
-      color = HepaiColors.Muted,
-    )
-    HepaiSheetActions {
-      HepaiTextButton(
-        text = stringResource(R.string.share_wechat),
-        onClick = onShareDemo,
-        modifier = Modifier.weight(1f),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-          horizontal = 4.dp,
-          vertical = 12.dp,
-        ),
-      )
-      HepaiTextButton(
-        text = stringResource(R.string.share_moments),
-        onClick = onShareDemo,
-        modifier = Modifier.weight(1f),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-          horizontal = 4.dp,
-          vertical = 12.dp,
-        ),
-      )
-      HepaiTextButton(
-        text = stringResource(R.string.share_more),
-        onClick = onShareDemo,
-        modifier = Modifier.weight(1f),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-          horizontal = 4.dp,
-          vertical = 12.dp,
-        ),
-      )
-    }
-  }
 }

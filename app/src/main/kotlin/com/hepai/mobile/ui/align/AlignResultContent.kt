@@ -87,6 +87,12 @@ internal fun ModelAlignmentResultContent(
         stringResource(R.string.align_result_duration),
         formatPreciseTime(result.referenceEndMs - result.referenceStartMs),
       )
+      val practiceDuration = result.practiceEndMs - result.practiceStartMs
+      val referenceDuration = result.referenceEndMs - result.referenceStartMs
+      if (practiceDuration != referenceDuration) {
+        ResultMetric("线性对齐", String.format(Locale.ROOT, "%.2f s → %.2f s · %.2f×",
+          practiceDuration / 1000.0, referenceDuration / 1000.0, practiceDuration.toDouble() / referenceDuration))
+      }
       if (result.timingMode == AlignmentTimingMode.Smooth && timing != null) {
         ResultMetric(
           stringResource(R.string.align_result_speed_label),

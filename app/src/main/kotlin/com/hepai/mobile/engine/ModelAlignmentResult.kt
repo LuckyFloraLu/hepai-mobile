@@ -38,10 +38,17 @@ data class ModelAlignmentResult(
 
 enum class AlignmentStage { ReferencePose, PracticePose, Match, Timing }
 
+/** A processing path that was abandoned in favour of a compatibility fallback. */
+enum class AlignmentFallback { SequentialDecode, GpuInference }
+
 sealed interface ModelAlignmentState {
   data object Idle : ModelAlignmentState
 
-  data class Running(val stage: AlignmentStage, val progress: Float) : ModelAlignmentState
+  data class Running(
+    val stage: AlignmentStage,
+    val progress: Float,
+    val fallback: AlignmentFallback? = null,
+  ) : ModelAlignmentState
 
   data class Completed(val result: ModelAlignmentResult) : ModelAlignmentState
 

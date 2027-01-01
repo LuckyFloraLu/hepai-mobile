@@ -27,7 +27,7 @@ class AudioWaveformLoaderTest {
         }
       }
     assertTrue("fixture audio should decode", waveform != null)
-    assertEquals(AudioWaveformLoader.BUCKET_COUNT, waveform!!.peaks.size)
+    assertEquals(1500, waveform!!.peaks.size)
     assertTrue("fixture audio should not be silent", waveform.peaks.any { it > 0f })
   }
 

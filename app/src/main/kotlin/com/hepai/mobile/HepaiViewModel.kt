@@ -1,6 +1,7 @@
 package com.hepai.mobile
 
 import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
@@ -11,10 +12,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hepai.mobile.engine.AlignmentEngine
+import com.hepai.mobile.engine.AlignmentFallback
 import com.hepai.mobile.engine.AlignmentStage
 import com.hepai.mobile.engine.AlignmentTiming
 import com.hepai.mobile.engine.ModelAlignmentResult
 import com.hepai.mobile.engine.ModelAlignmentState
+import com.hepai.mobile.engine.PoseCache
 import com.hepai.mobile.engine.parseRawModelAlignmentResult
 import com.hepai.mobile.media.AudioWaveform
 import com.hepai.mobile.media.AudioWaveformLoader
@@ -22,8 +25,13 @@ import com.hepai.mobile.media.MediaRole
 import com.hepai.mobile.media.VideoAsset
 import com.hepai.mobile.media.VideoFrameStripLoader
 import com.hepai.mobile.media.VideoMetadataLoader
+import com.hepai.mobile.ui.align.TimelineEditor
+import com.hepai.mobile.ui.align.VideoPlacement
 import com.hepai.mobile.ui.align.AlignRanges
+import com.hepai.mobile.ui.align.ClipRange
 import com.hepai.mobile.ui.align.clampRange
+import com.hepai.mobile.ui.align.commonRanges
+import com.hepai.mobile.ui.align.commonTimeline
 import com.hepai.mobile.ui.align.repeatedPracticeRanges
 import com.hepai.mobile.ui.align.snapAudioOffset
 import com.hepai.mobile.ui.import.ImportDraft
@@ -35,19 +43,59 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class AppScreen { Home, Align, Result, Export, Done }
 
+/** Why the save dialog was opened. */
+enum class ProjectSavePrompt { LeaveProject, ExitApp }
+
 /**
- * 一次对齐项目的临时状态。素材 URI、元数据、区间、参数和结果都保存在这里，
- * 因此旋转屏幕不会丢；进程重建后的项目持久化尚未接入。
+ * 当前编辑会话。素材 URI、元数据、区间、参数和结果都保存在这里；保存草稿时
+ * 会写入本地文件，下一次启动可以继续。
  */
 class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   var screen by mutableStateOf(AppScreen.Home)
     private set
+
+  private val history = mutableListOf<AppScreen>()
+  private var restorePicker: ImportSheetMode? = null
+  var timeline by mutableStateOf<PracticeTimeline?>(null)
+    private set
+  var exportError by mutableStateOf<String?>(null)
+    private set
+  fun dismissExportError() { exportError = null }
+
+  private fun push(next: AppScreen) {
+    if (screen != next) { history.add(screen); screen = next }
+  }
+
+  /**
+   * Result and Align are two views of one editing step, not two independent history
+   * layers. Drop stale copies before opening either so Back can never bounce between
+   * them forever while still returning Adjust to the result it came from.
+   */
+  private fun pushDestination(next: AppScreen) {
+    if (screen == next) return
+    if (next == AppScreen.Align || next == AppScreen.Result) {
+      history.removeAll { it == AppScreen.Align || it == AppScreen.Result }
+    }
+    push(next)
+  }
+  fun back() {
+    val next = history.lastOrNull() ?: AppScreen.Home
+    if (next == AppScreen.Home && hasUnsavedProject) {
+      savePrompt = ProjectSavePrompt.LeaveProject
+      return
+    }
+    screen = history.removeLastOrNull() ?: AppScreen.Home
+    if (screen == AppScreen.Result) applyLinearAnchor()
+    if (screen == AppScreen.Home) restorePicker?.let { mode ->
+      restorePicker = null
+      beginImport(mode, draft)
+    }
+  }
 
   /** 已提交的项目草稿；选片抽屉只编辑 [importDraft]，关闭时不会改动它。 */
   var draft by mutableStateOf(ImportDraft())
@@ -78,11 +126,21 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     importFailedRoles = importFailedRoles - MediaRole.Reference
   }
 
-  var alignRanges by mutableStateOf<AlignRanges?>(null)
-    private set
-
-  var audioOffsetMs by mutableStateOf(0L)
-    private set
+  private var projectEditor: TimelineEditor? = null
+  private var placement by mutableStateOf(VideoPlacement())
+  // Preserve the requested interval while a result drag temporarily reduces the overlap.
+  // Null means all overlapping frames, including newly exposed footage.
+  private var selectedReference by mutableStateOf<ClipRange?>(null)
+  private var separateRanges by mutableStateOf<AlignRanges?>(null)
+  private var pendingLinearAnchor = false
+  private var alignmentUndo: AlignmentUndoSnapshot? = null
+  val audioOffsetMs get() = placement.relativeMs
+  val alignRanges: AlignRanges?
+    get() {
+      val ready = draft.ready ?: return null
+      if (rangesOwner != (ready.reference.uri to ready.practice.uri)) return null
+      return separateRanges ?: placement.project(ready.reference.durationMs, ready.practice.durationMs, selectedReference)
+    }
 
   var alignmentSettings by mutableStateOf(AlignmentSettings())
     private set
@@ -96,7 +154,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   var modelAlignmentState by mutableStateOf<ModelAlignmentState>(ModelAlignmentState.Idle)
     private set
 
-  /** 关闭结果抽屉后仍保留的上一次结果；输入变化后作废并清空。 */
+  /** 最近一次提交的对齐结果，修改选区草稿时保留。 */
   var alignmentResultState by mutableStateOf(AlignmentResultState())
     private set
 
@@ -107,14 +165,50 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   val resultInvalidated: Boolean
     get() = alignmentResultState.invalidated
 
+  /** True after a model alignment until it is undone, reset, or another result replaces it. */
+  val canUndoAlignment: Boolean
+    get() = alignmentUndo != null
+
   var transientMessageRes by mutableStateOf<Int?>(null)
     private set
 
   var resultAudioSettings by mutableStateOf(ResultAudioSettings())
     private set
 
+  /** The default reference soundtrack follows the reference video until it is moved by hand. */
+  private var audioLinkedToReference = true
+
   var exportQuality by mutableStateOf(ExportQuality.FHD1080)
     private set
+
+  var exportStartMs by mutableStateOf(0L)
+    private set
+
+  /** Null means "through the end of the result". */
+  var exportEndMs by mutableStateOf<Long?>(null)
+    private set
+
+  val resultReferenceStartMs get() = placement.reference
+  val resultClipStartMs get() = placement.practice
+
+  /** Length of the common result timeline including the shifted result clip and audio tail. */
+  val resultCommonDurationMs: Long
+    get() {
+      val plan = timeline ?: return 1L
+      val referenceDurationMs = draft.reference.asset?.durationMs ?: 0L
+      val practiceDurationMs = draft.practice.asset?.durationMs ?: 0L
+      val audio = normalizeResultAudio(resultAudioSettings, referenceDurationMs, practiceDurationMs)
+      return computeCommonResultDurationMs(
+        planDurationMs = plan.durationMs,
+        clipStartMs = resultClipStartMs,
+        settings = audio,
+        referenceDurationMs = referenceDurationMs,
+        practiceDurationMs = practiceDurationMs,
+      )
+    }
+
+  val exportRange: ExportRange
+    get() = clampExportRange(exportStartMs, exportEndMs, resultCommonDurationMs)
 
   var exportProgress by mutableStateOf(0f)
     private set
@@ -125,7 +219,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   var exportRunning by mutableStateOf(false)
     private set
 
-  /** 最近一次演示导出的规格；完成页用它展示，不用再读会变化的项目状态。 */
+  /** 最近一次成功保存的文件。 */
   var lastExport by mutableStateOf<ExportSummary?>(null)
     private set
 
@@ -142,7 +236,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   private var importGeneration = 0
   private val importRoleTokens = mutableMapOf<MediaRole, Int>()
 
-  private var rangesOwner: Pair<Uri, Uri>? = null
+  private var rangesOwner by mutableStateOf<Pair<Uri, Uri>?>(null)
   private var stripOwner: Pair<Uri, Uri>? = null
   private var stripJob: Job? = null
   private var audioOwner: Pair<Uri, Uri>? = null
@@ -150,9 +244,233 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   private var modelAlignmentJob: Job? = null
   private var exportJob: Job? = null
   private var modelAlignmentToken = 0
+  private var poseCache = PoseCache()
   private var rawAlignmentKey: RawAlignmentKey? = null
   private var rawAlignmentResult: ModelAlignmentResult? = null
   private val mainHandler = Handler(Looper.getMainLooper())
+
+  /** True when the editable project differs from the last local save. */
+  var projectDirty by mutableStateOf(false)
+    private set
+
+  /** Set after the user explicitly chooses not to save; cleared by the next edit. */
+  private var backgroundSaveSuppressed = false
+
+  var savePrompt by mutableStateOf<ProjectSavePrompt?>(null)
+    private set
+
+  var deletePrompt by mutableStateOf(false)
+    private set
+
+  /** Set after the user explicitly confirms leaving the app. */
+  var exitRequested by mutableStateOf(false)
+    private set
+
+  val hasUnsavedProject: Boolean
+    get() = draft.ready != null && projectDirty
+
+  init {
+    restoreSavedProject()
+  }
+
+  private fun markProjectDirty() {
+    if (draft.ready != null) {
+      projectDirty = true
+      backgroundSaveSuppressed = false
+    }
+  }
+
+  /**
+   * Android cannot show an exit dialog when the user presses Home or swipes the app away,
+   * so keep the draft safe instead. Explicit in-app exits still ask first.
+   */
+  fun saveOnBackground() {
+    if (!hasUnsavedProject || backgroundSaveSuppressed || savePrompt != null || deletePrompt) return
+    if (saveProjectDraft()) {
+      transientMessageRes = R.string.project_saved
+    }
+  }
+
+  private fun persistReadPermission(uri: Uri) {
+    if (uri.scheme != "content") return
+    runCatching {
+      getApplication<Application>().contentResolver.takePersistableUriPermission(
+        uri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+      )
+    }
+  }
+
+  private fun canRead(uri: Uri): Boolean =
+    if (uri.scheme == "file") File(uri.path.orEmpty()).canRead()
+    else runCatching {
+      getApplication<Application>().contentResolver
+        .openAssetFileDescriptor(uri, "r")
+        ?.use { true } ?: false
+    }.getOrDefault(false)
+
+  /** Restore only the editable project; the app still opens on the home screen. */
+  private fun restoreSavedProject() {
+    val saved = ProjectStore.load(getApplication()) ?: return
+    if (!canRead(saved.reference.uri) || !canRead(saved.practice.uri)) {
+      ProjectStore.clear(getApplication())
+      transientMessageRes = R.string.project_restore_unavailable
+      return
+    }
+    lastReference = saved.reference
+    draft =
+      ImportDraft(
+        ImportSlotState(asset = saved.reference),
+        ImportSlotState(asset = saved.practice),
+      )
+    rangesOwner = saved.reference.uri to saved.practice.uri
+    separateRanges = saved.ranges.takeIf { saved.separate }
+    selectedReference = saved.ranges.reference.takeUnless { saved.separate }
+    placement = saved.placement
+    alignmentSettings = saved.settings
+    timeline = saved.timeline
+    alignmentResultState = saved.resultState
+    resultAudioSettings =
+      normalizeResultAudio(
+        saved.audioSettings,
+        saved.reference.durationMs,
+        saved.practice.durationMs,
+      )
+    audioLinkedToReference = saved.audioLinked
+    exportQuality = saved.exportQuality
+    exportStartMs = saved.exportStartMs
+    exportEndMs = saved.exportEndMs
+    pendingLinearAnchor = saved.pendingLinearAnchor
+    projectEditor = null
+    rawAlignmentKey = null
+    rawAlignmentResult = null
+    alignmentUndo = saved.alignmentUndo
+    projectDirty = false
+    refreshRestoredThumbnails(saved)
+  }
+
+  /** Thumbnails are display-only, so they are not part of the saved project. */
+  private fun refreshRestoredThumbnails(saved: SavedProject) {
+    viewModelScope.launch {
+      val context = getApplication<Application>().applicationContext
+      val reference = VideoMetadataLoader.load(context, saved.reference.uri) ?: return@launch
+      val practice = VideoMetadataLoader.load(context, saved.practice.uri) ?: return@launch
+      if (draft.reference.asset?.uri != saved.reference.uri ||
+        draft.practice.asset?.uri != saved.practice.uri
+      ) {
+        return@launch
+      }
+      var next = draft
+      reference.thumbnail?.let { thumbnail ->
+        val current = next.reference.asset ?: return@let
+        next = next.withSlot(MediaRole.Reference, currentSlot(next, MediaRole.Reference, current.copy(thumbnail = thumbnail)))
+      }
+      practice.thumbnail?.let { thumbnail ->
+        val current = next.practice.asset ?: return@let
+        next = next.withSlot(MediaRole.Practice, currentSlot(next, MediaRole.Practice, current.copy(thumbnail = thumbnail)))
+      }
+      draft = next
+      lastReference = next.reference.asset
+    }
+  }
+
+  private fun currentSlot(
+    draft: ImportDraft,
+    role: MediaRole,
+    asset: VideoAsset,
+  ): ImportSlotState = draft.slot(role).copy(asset = asset)
+
+  /** Write the complete project so the Home screen can offer Continue after a fresh launch. */
+  private fun saveProjectDraft(): Boolean {
+    val ready = draft.ready ?: return false
+    val ranges = alignRanges ?: return false
+    val plan = timeline ?: return false
+    persistReadPermission(ready.reference.uri)
+    persistReadPermission(ready.practice.uri)
+    val saved =
+      SavedProject(
+        reference = ready.reference,
+        practice = ready.practice,
+        ranges = ranges,
+        separate = separateRanges != null,
+        placement = placement,
+        settings = alignmentSettings,
+        timeline = plan,
+        resultState = alignmentResultState,
+        audioSettings = resultAudioSettings,
+        audioLinked = audioLinkedToReference,
+        exportQuality = exportQuality,
+        exportStartMs = exportStartMs,
+        exportEndMs = exportEndMs,
+        pendingLinearAnchor = pendingLinearAnchor,
+        alignmentUndo = alignmentUndo,
+      )
+    if (!ProjectStore.save(getApplication(), saved)) return false
+    projectDirty = false
+    return true
+  }
+
+  fun requestLeaveProject() {
+    if (screen == AppScreen.Home) return
+    if (modelAlignmentState is ModelAlignmentState.Running) return
+    if (hasUnsavedProject) savePrompt = ProjectSavePrompt.LeaveProject
+    else backToHome()
+  }
+
+  fun requestExitApp() {
+    if (hasUnsavedProject) savePrompt = ProjectSavePrompt.ExitApp
+    else exitRequested = true
+  }
+
+  fun requestDeleteProject() {
+    if (!hasProjectDraft) return
+    if (modelAlignmentState is ModelAlignmentState.Running || exportRunning) return
+    deletePrompt = true
+  }
+
+  fun confirmDeleteProject() {
+    if (!deletePrompt) return
+    deletePrompt = false
+    resetProjectData(resetSettings = true)
+    lastReference = null
+    transientMessageRes = R.string.project_deleted
+  }
+
+  fun dismissDeleteProject() {
+    deletePrompt = false
+  }
+
+  fun saveAndContinue() {
+    val reason = savePrompt ?: return
+    if (!saveProjectDraft()) {
+      transientMessageRes = R.string.project_save_failed
+      return
+    }
+    savePrompt = null
+    transientMessageRes = R.string.project_saved
+    when (reason) {
+      ProjectSavePrompt.LeaveProject -> backToHome()
+      ProjectSavePrompt.ExitApp -> exitRequested = true
+    }
+  }
+
+  fun skipSaveAndContinue() {
+    val reason = savePrompt ?: return
+    backgroundSaveSuppressed = true
+    savePrompt = null
+    when (reason) {
+      ProjectSavePrompt.LeaveProject -> backToHome()
+      ProjectSavePrompt.ExitApp -> exitRequested = true
+    }
+  }
+
+  fun dismissSavePrompt() {
+    savePrompt = null
+  }
+
+  fun consumeExitRequest() {
+    exitRequested = false
+  }
 
   // ---------------------------------------------------------------------------
   // 首页与选片抽屉
@@ -186,6 +504,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
           resetProjectData(resetSettings = true)
           draft = ImportDraft(ImportSlotState(ready.reference), ImportSlotState(ready.practice))
           activateProject(ready, resetRanges = true)
+          markProjectDirty()
         }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -234,6 +553,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   fun onVideoPicked(role: MediaRole, uri: Uri?) {
     if (uri == null || !isImportSheetOpen) return
 
+    persistReadPermission(uri)
     importFailedRoles = importFailedRoles - role
     val previousAsset = importDraft.slot(role).asset
     importDraft =
@@ -265,6 +585,9 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     if (target.isBusy) return
 
     val previous = draft
+    for (role in MediaRole.entries) {
+      if (previous.slot(role).asset !== target.slot(role).asset) poseCache.invalidate(role)
+    }
     invalidateImportLoads()
     isImportSheetOpen = false
     importSheetMode = null
@@ -274,9 +597,12 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     when (mode) {
       ImportSheetMode.New -> {
         // 新建项目从干净的时间线、参数和缓存开始；确认前不会改动现有项目。
-        resetProjectData(resetSettings = true)
+        val changed = target.mediaChangedFrom(previous) || timeline == null
+        if (changed) resetProjectData(resetSettings = true)
         draft = target
-        activateProject(ready, resetRanges = true)
+        restorePicker = ImportSheetMode.New
+        activateProject(ready, resetRanges = changed)
+        markProjectDirty()
       }
 
       ImportSheetMode.Replace -> {
@@ -284,6 +610,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
         draft = target
         if (mediaChanged) {
           activateProject(ready, resetRanges = true)
+          markProjectDirty()
         } else {
           // 重新选择同一段视频：不重置区间、偏移和结果。
           screen = AppScreen.Align
@@ -291,8 +618,9 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
       }
 
       ImportSheetMode.Again -> {
-        // 保留示范区间和对齐设置，只重置“我的视频”的区间、偏移与结果。
+        // 再练一次沿用对齐设置。新素材不等长时两轨都从整段开始。
         val previousRanges = alignRanges
+        val wasSeparate = separateRanges != null
         val referenceUnchanged =
           previous.reference.asset?.uri == ready.reference.uri
         val nextRanges =
@@ -303,11 +631,15 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
             practiceDurationMs = ready.practice.durationMs,
           )
         resetProjectData(resetSettings = false)
+        restorePicker = ImportSheetMode.Again
         draft = target
-        alignRanges = nextRanges
+        separateRanges = ready.defaultSeparateRanges()
+          ?: nextRanges.takeIf { wasSeparate && referenceUnchanged }
+        selectedReference = nextRanges.reference.takeUnless { it == ClipRange(0L, ready.reference.durationMs) }
         rangesOwner = ready.reference.uri to ready.practice.uri
-        audioOffsetMs = 0L
+        placement = VideoPlacement()
         activateProject(ready, resetRanges = false)
+        markProjectDirty()
       }
     }
   }
@@ -342,52 +674,119 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     lastReference = ready.reference
     val owner = ready.reference.uri to ready.practice.uri
     if (resetRanges || rangesOwner != owner || alignRanges == null) {
-      alignRanges = AlignRanges.full(ready.reference.durationMs, ready.practice.durationMs)
-      audioOffsetMs = 0L
+      placement = VideoPlacement()
+      selectedReference = null
+      separateRanges = ready.defaultSeparateRanges()
+      projectEditor = null
       rangesOwner = owner
       invalidateOfferedResult(clearRawCache = true)
+      alignmentResultState = AlignmentResultState()
+      timeline = null
+      exportStartMs = 0L
+      exportEndMs = null
     }
+    if (timeline == null) refreshLinearDraft(ready)
     ensureStrips(ready)
     ensureAudioWaveforms(ready)
-    screen = AppScreen.Align
+    pushDestination(if (ready.differentDurations && !hasValidResult) AppScreen.Align else AppScreen.Result)
+  }
+
+  private fun ReadyMedia.defaultSeparateRanges() = if (differentDurations) {
+    AlignRanges.full(reference.durationMs, practice.durationMs)
+  } else null
+
+  // The provisional linear edit can be viewed or saved without running the
+  // model. After the first match, edits must preserve all committed sections.
+  private fun refreshLinearDraft(ready: ReadyMedia) {
+    if (hasValidResult) return
+    val mapping = separateRanges?.linearAlignment()?.takeIf { ready.differentDurations }
+    pendingLinearAnchor = mapping != null
+    timeline = if (mapping == null) PracticeTimeline.original(ready.practice.durationMs)
+      else PracticeTimeline.linear(ready.practice.durationMs, mapping)
+  }
+
+  // Align the guide on entry to the result page, never under a moving handle.
+  private fun applyLinearAnchor() {
+    if (!pendingLinearAnchor) return
+    pendingLinearAnchor = false
+    val ranges = separateRanges ?: return
+    anchorGuide(requireNotNull(timeline), ranges)
+  }
+
+  private fun anchorGuide(plan: PracticeTimeline, ranges: AlignRanges) {
+    val anchor = placement.practice + plan.outputMs(ranges.practice.startMs)
+    placeVideo(placement.copy(reference = anchor - ranges.reference.startMs))
+  }
+
+  internal fun editorForProject(): TimelineEditor {
+    val ready = requireNotNull(draft.ready)
+    return projectEditor ?: TimelineEditor(
+      ready.reference.durationMs, ready.practice.durationMs, requireNotNull(alignRanges), audioOffsetMs,
+      initialReferenceStartMs = placement.reference,
+      initiallySeparate = separateRanges != null,
+    ).also { projectEditor = it }
+  }
+
+  internal fun commitEditor() {
+    val editor = projectEditor ?: return
+    val next = VideoPlacement(editor.referenceStartMs, editor.practiceStartMs)
+    val independent = editor.ranges.takeIf { editor.separate }
+    if (next == placement && independent == separateRanges && editor.ranges == alignRanges) return
+    placeVideo(next)
+    projectEditor = editor
+    if (independent != separateRanges) {
+      separateRanges = independent
+      refreshLinearDraft(requireNotNull(draft.ready))
+    }
+    selectedReference = editor.selection.takeUnless {
+      it == ClipRange(editor.axis.playStartMs, editor.axis.playEndMs)
+    }
+    markProjectDirty()
+    invalidateOfferedResult(clearRawCache = true)
   }
 
   fun updateRange(role: MediaRole, startMs: Long, endMs: Long) {
-    val ranges = alignRanges ?: return
-    val durationMs =
-      when (role) {
-        MediaRole.Reference -> draft.reference.asset?.durationMs ?: 0L
-        MediaRole.Practice -> draft.practice.asset?.durationMs ?: 0L
-      }
-    val next = ranges.withRange(role, clampRange(startMs, endMs, durationMs))
-    if (next == ranges) return
-    alignRanges = next
+    val ready = draft.ready ?: return
+    separateRanges?.let { ranges ->
+      val duration = if (role == MediaRole.Reference) ready.reference.durationMs else ready.practice.durationMs
+      val next = ranges.withRange(role, clampRange(startMs, endMs, duration))
+      if (next == ranges) return
+      separateRanges = next
+      refreshLinearDraft(ready)
+      projectEditor = null
+      markProjectDirty()
+      invalidateOfferedResult(clearRawCache = true)
+      return
+    }
+    val offset = if (role == MediaRole.Reference) 0 else audioOffsetMs
+    val axis = commonTimeline(audioOffsetMs, ready.reference.durationMs, ready.practice.durationMs)
+    val next = commonRanges(axis, audioOffsetMs, ClipRange(startMs + offset, endMs + offset))
+    if (alignRanges == next) return
+    projectEditor = null
+    selectedReference = next.reference.takeUnless { it == ClipRange(axis.playStartMs, axis.playEndMs) }
+    markProjectDirty()
     invalidateOfferedResult(clearRawCache = true)
   }
 
   fun resetRanges() {
     val ready = draft.ready ?: return
-    val next = AlignRanges.full(ready.reference.durationMs, ready.practice.durationMs)
-    val rangesChanged = alignRanges != next
-    alignRanges = next
-    audioOffsetMs = 0L
-    if (rangesChanged) invalidateOfferedResult(clearRawCache = true)
+    separateRanges = ready.defaultSeparateRanges()
+    refreshLinearDraft(ready)
+    projectEditor = null
+    selectedReference = null
+    placeVideo(VideoPlacement())
+    markProjectDirty()
+    invalidateOfferedResult(clearRawCache = true)
   }
 
-  /**
-   * 音频轴只调整共同预览时间线上的偏移；它不改变模型对齐结果，也不让结果失效。
-   */
   fun updateAudioOffset(rawOffsetMs: Double, snapToZero: Boolean) {
     val ready = draft.ready ?: return
-    if (audioWaveforms[MediaRole.Reference] == null || audioWaveforms[MediaRole.Practice] == null) {
-      return
-    }
-    audioOffsetMs =
-      snapAudioOffset(rawOffsetMs, ready.reference.durationMs, ready.practice.durationMs, snapToZero)
-  }
-
-  fun resetAudioOffset() {
-    audioOffsetMs = 0L
+    val next = snapAudioOffset(rawOffsetMs, ready.reference.durationMs, ready.practice.durationMs, snapToZero)
+    if (next == audioOffsetMs) return
+    projectEditor = null
+    placement = placement.copy(practice = placement.reference + next)
+    markProjectDirty()
+    invalidateOfferedResult(clearRawCache = true)
   }
 
   private fun ensureAudioWaveforms(ready: ReadyMedia) {
@@ -405,6 +804,8 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
           withContext(Dispatchers.IO) {
             AudioWaveformLoader.load(context, ready.reference.uri, ready.reference.durationMs)
           }
+        if (audioOwner != owner) return@launch
+        audioWaveforms = mapOf(MediaRole.Reference to reference)
         val practice =
           withContext(Dispatchers.IO) {
             AudioWaveformLoader.load(context, ready.practice.uri, ready.practice.durationMs)
@@ -453,6 +854,8 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun backToHome() {
+    history.clear()
+    restorePicker = null
     screen = AppScreen.Home
   }
 
@@ -463,7 +866,29 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     modelAlignmentState = ModelAlignmentState.Idle
-    screen = AppScreen.Align
+    pushDestination(AppScreen.Align)
+  }
+
+  /** Remove the model mapping without changing the selected inputs or settings. */
+  fun undoAlignment() {
+    val previous = alignmentUndo ?: return
+    if (modelAlignmentState is ModelAlignmentState.Running) return
+    alignmentUndo = null
+    modelAlignmentState = ModelAlignmentState.Idle
+    timeline = previous.timeline
+    if (timeline == null) draft.ready?.let { refreshLinearDraft(it) }
+    alignmentResultState = previous.resultState
+    placement = previous.placement
+    resultAudioSettings = previous.audioSettings
+    audioLinkedToReference = previous.audioLinked
+    exportStartMs = previous.exportStartMs
+    exportEndMs = previous.exportEndMs
+    pendingLinearAnchor = previous.pendingLinearAnchor
+    projectEditor = null
+    lastExport = null
+    markProjectDirty()
+    transientMessageRes = R.string.align_undone_message
+    pushDestination(AppScreen.Align)
   }
 
   fun startAnotherPractice() {
@@ -476,70 +901,127 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     )
   }
 
-  fun updateResultAudioSettings(settings: ResultAudioSettings) {
-    if (!settings.volume.isFinite()) return
-    resultAudioSettings = settings.copy(volume = settings.volume.coerceIn(0f, 1f))
+  fun updateResultAudioSettings(
+    settings: ResultAudioSettings,
+    detachFromReference: Boolean = false,
+  ) {
+    val ready = draft.ready
+    val plan = timeline
+    val next =
+      if (ready != null && plan != null) {
+        normalizeResultAudio(settings, ready.reference.durationMs, ready.practice.durationMs)
+      } else if (settings.volume.isFinite()) {
+        settings.copy(volume = settings.volume.coerceIn(0f, 1f))
+      } else {
+        settings
+      }
+    val current = resultAudioSettings
+    val wasLinked = audioLinkedToReference
+    val referenceAudio = next.source == ResultAudioSource.Reference
+    audioLinkedToReference =
+      !detachFromReference && referenceAudio &&
+        when {
+          next.offsetMs == 0L -> true
+          next.offsetMs != current.offsetMs -> false
+          else -> audioLinkedToReference
+        }
+    val updated =
+      if (audioLinkedToReference) next.copy(offsetMs = placement.reference) else next
+    if (updated != current || audioLinkedToReference != wasLinked) {
+      resultAudioSettings = updated
+      markProjectDirty()
+    }
+  }
+
+  /** Called by the result timeline and export sheet; the range is resolved against the common result length. */
+  fun updateExportRange(startMs: Long, endMs: Long) {
+    val duration = resultCommonDurationMs
+    val safe = clampExportRange(startMs, endMs, duration)
+    val nextEnd = safe.endMs.takeIf { it < duration }
+    if (exportStartMs != safe.startMs || exportEndMs != nextEnd) {
+      exportStartMs = safe.startMs
+      exportEndMs = nextEnd
+      markProjectDirty()
+    }
+  }
+
+  fun updateResultReferenceStart(startMs: Long) {
+    placeVideo(placement.copy(reference = snapResultClipStartMs(startMs)))
+  }
+
+  fun updateResultClipStart(startMs: Long) {
+    placeVideo(placement.copy(practice = snapResultClipStartMs(startMs)))
+  }
+
+  private fun placeVideo(next: VideoPlacement) {
+    if (placement == next) return
+    markProjectDirty()
+    val referenceChanged = placement.reference != next.reference
+    placement = next
+    if (referenceChanged) followReferenceAudio(next.reference)
+    projectEditor = null
+    // The next alignment checks its raw cache key against both projected intervals.
+  }
+
+  private fun followReferenceAudio(referenceStartMs: Long) {
+    if (!audioLinkedToReference) return
+    val current = resultAudioSettings
+    if (current.source != ResultAudioSource.Reference) return
+    val ready = draft.ready ?: return
+    val next = normalizeResultAudio(
+      current.copy(offsetMs = referenceStartMs),
+      ready.reference.durationMs,
+      ready.practice.durationMs,
+    )
+    if (next != current) resultAudioSettings = next
   }
 
   fun updateExportQuality(quality: ExportQuality) {
+    if (exportQuality == quality) return
     exportQuality = quality
+    markProjectDirty()
   }
 
-  /**
-   * 按原型演示导出流程：推进阶段和进度，完成时进入“再练一次”页。
-   * 目前不会编码或写入视频文件，界面会明确标成演示导出。
-   */
-  fun startExport() {
-    val result = alignmentResultState.lastResult ?: return
-    if (!alignmentResultState.hasValidResult || exportRunning) return
-    val summary =
-      ExportSummary(
-        quality = exportQuality,
-        durationMs = result.referenceEndMs - result.referenceStartMs,
-        audioSource = resultAudioSettings.source,
-      )
-    exportJob?.cancel()
+  fun startExport(destination: Uri? = null) {
+    val ready = draft.ready ?: return
+    val plan = timeline ?: return
+    if (screen != AppScreen.Result || exportRunning) return
+    val audio =
+      normalizeResultAudio(resultAudioSettings, ready.reference.durationMs, ready.practice.durationMs)
+    val quality = exportQuality
+    val commonDurationMs = resultCommonDurationMs
+    val range = clampExportRange(exportStartMs, exportEndMs, commonDurationMs)
+    exportRunning = true
     lastExport = null
     exportProgress = 0f
     exportStage = ExportStage.Composite
-    exportRunning = true
-    screen = AppScreen.Export
-    exportJob =
-      viewModelScope.launch {
-        for (stage in ExportStage.entries) {
+    push(AppScreen.Export)
+    exportJob = viewModelScope.launch {
+      try {
+        val saved = VideoExporter.save(getApplication(), ready.practice, ready.reference, plan, resultClipStartMs, range, audio, quality, destination) { stage, progress ->
           exportStage = stage
-          repeat(EXPORT_STEPS_PER_STAGE) { step ->
-            delay(EXPORT_STEP_MS)
-            exportProgress =
-              (stage.ordinal + (step + 1).toFloat() / EXPORT_STEPS_PER_STAGE) /
-                ExportStage.entries.size
-          }
+          exportProgress = progress
         }
+        lastExport = saved
         exportProgress = 1f
+        screen = AppScreen.Done
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (failure: Exception) {
+        android.util.Log.e("HepaiExport", "Export failed", failure)
+        exportError = failure.localizedMessage ?: "无法保存视频"
+        back()
+      } finally {
         exportRunning = false
-        lastExport = summary
-        exportJob = null
-        if (screen == AppScreen.Export) screen = AppScreen.Done
       }
+    }
   }
 
   fun cancelExport() {
     if (!exportRunning) return
     exportJob?.cancel()
-    exportJob = null
-    exportRunning = false
-    exportProgress = 0f
-    exportStage = ExportStage.Composite
     transientMessageRes = R.string.export_cancelled_message
-    if (alignmentResultState.hasValidResult) {
-      screen = AppScreen.Result
-    } else {
-      screen = AppScreen.Align
-    }
-  }
-
-  fun showShareDemo() {
-    transientMessageRes = R.string.share_demo_toast
+    back()
   }
 
   fun updateAlignmentSettings(settings: AlignmentSettings) {
@@ -548,6 +1030,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     if (settings == previous) return
     val rawInputsChanged = settings.rawAnalysisInputsChanged(previous)
     alignmentSettings = settings
+    markProjectDirty()
     invalidateOfferedResult(clearRawCache = rawInputsChanged)
   }
 
@@ -561,6 +1044,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     if (modelAlignmentState is ModelAlignmentState.Running) return
     val ready = draft.ready ?: return
     val ranges = alignRanges ?: return
+    if (!ranges.canAlign) return
 
     val key = rawKey(ready, ranges, settings)
     val cached = rawAlignmentKey == key && rawAlignmentResult != null
@@ -590,6 +1074,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
                   practiceEndMs = ranges.practice.endMs,
                   fps = settings.fps,
                   mirror = settings.mirror,
+                  cache = poseCache,
                   onProgress = { stage, fraction ->
                     mainHandler.post {
                       val current = modelAlignmentState as? ModelAlignmentState.Running
@@ -597,6 +1082,29 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
                         modelAlignmentState = ModelAlignmentState.Running(
                           stage,
                           maxOf(current.progress, fraction.coerceIn(0f, 0.94f)),
+                          // Keep the compatibility note while that same stage retries.
+                          fallback = if (stage == current.stage) current.fallback else null,
+                        )
+                      }
+                    }
+                  },
+                  onFallback = { stage, fallback ->
+                    android.util.Log.w(
+                      "HepaiTiming",
+                      "fallback=${fallback.name} stage=${stage.name}",
+                    )
+                    mainHandler.post {
+                      val current = modelAlignmentState as? ModelAlignmentState.Running
+                      if (token == modelAlignmentToken && current != null && stage >= current.stage) {
+                        modelAlignmentState = ModelAlignmentState.Running(
+                          stage,
+                          when (stage) {
+                            AlignmentStage.ReferencePose -> 0f
+                            AlignmentStage.PracticePose -> 0.35f
+                            AlignmentStage.Match -> 0.75f
+                            AlignmentStage.Timing -> 0.96f
+                          },
+                          fallback,
                         )
                       }
                     }
@@ -632,15 +1140,37 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
           }
+          val timingStart = android.os.SystemClock.elapsedRealtime()
           val result = withContext(Dispatchers.Default) {
             AlignmentTiming.apply(raw, settings.timingMode, settings.timingPolicy)
           }
+          val timingMs = android.os.SystemClock.elapsedRealtime() - timingStart
+          android.util.Log.i("HepaiTiming", "timing=${timingMs}ms rawCache=$cached")
           if (token == modelAlignmentToken) {
+            val previous =
+              AlignmentUndoSnapshot(
+                timeline = timeline,
+                resultState = alignmentResultState,
+                placement = placement,
+                audioSettings = resultAudioSettings,
+                audioLinked = audioLinkedToReference,
+                exportStartMs = exportStartMs,
+                exportEndMs = exportEndMs,
+                pendingLinearAnchor = pendingLinearAnchor,
+              )
+            val base = if (hasValidResult) requireNotNull(timeline)
+              else PracticeTimeline.original(ready.practice.durationMs)
+            val updated = base.replace(result)
+            pendingLinearAnchor = false
+            timeline = updated
+            if (separateRanges != null) anchorGuide(updated, ranges)
             alignmentResultState = alignmentResultState.completed(result)
+            alignmentUndo = previous
+            markProjectDirty()
             lastExport = null
             modelAlignmentState = ModelAlignmentState.Idle
             // 对齐完成后直接进入原型第 5 页；详细指标在结果页的「详情」中保留。
-            screen = AppScreen.Result
+            pushDestination(AppScreen.Result)
             transientMessageRes = R.string.result_hold_hint
           }
         } catch (cancelled: CancellationException) {
@@ -674,10 +1204,11 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
 
   /** 从工作台进入效果对比页；技术详情在结果页里查看。 */
   fun viewLastAlignmentResult() {
-    if (!alignmentResultState.hasValidResult) return
+    if (!hasValidResult && draft.ready?.differentDurations != true) return
+    applyLinearAnchor()
     modelAlignmentState = ModelAlignmentState.Idle
-    screen = AppScreen.Result
-    transientMessageRes = R.string.result_hold_hint
+    pushDestination(AppScreen.Result)
+    if (timeline?.alignedSections?.isNotEmpty() == true) transientMessageRes = R.string.result_hold_hint
   }
 
   fun clearTransientMessage() {
@@ -685,12 +1216,9 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   /**
-   * 输入变化时统一走这里：关闭正在运行的旧任务、清掉展示结果；按需清掉原始姿态缓存。
-   * 只有确实曾经产生过结果时才显示“需要重新对齐”，避免第一次调区间就出现噪音。
+   * 输入变化时取消旧任务，按需清除原始匹配。各轨的姿态按完整采样网格独立复用。
    */
   private fun invalidateOfferedResult(clearRawCache: Boolean) {
-    val hadVisibleResult =
-      lastAlignmentResult != null || modelAlignmentState is ModelAlignmentState.Completed
     modelAlignmentToken++
     modelAlignmentJob?.cancel()
     modelAlignmentJob = null
@@ -699,23 +1227,44 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
       rawAlignmentResult = null
     }
     modelAlignmentState = ModelAlignmentState.Idle
-    alignmentResultState = alignmentResultState.onInputChanged(hadVisibleResult)
+    // Draft changes keep the committed sections viewable. The saved pre-alignment
+    // snapshot is still an exact way to remove the generated mapping.
+    markProjectDirty()
     lastExport = null
   }
 
   /** 新建时彻底清空项目，包括参数；演示导出任务也必须一起停止。 */
   private fun resetProjectData(resetSettings: Boolean) {
+    ProjectStore.clear(getApplication())
+    projectDirty = false
+    savePrompt = null
+    deletePrompt = false
+    isImportSheetOpen = false
+    importSheetMode = null
+    importDraft = ImportDraft()
+    importFailedRoles = emptySet()
+    // “再练一次”保留未更换的示范轨，其他新项目不跨项目复用。
+    if (resetSettings) poseCache = PoseCache()
+    history.clear()
+    screen = AppScreen.Home
+    timeline = null
+    pendingLinearAnchor = false
+    restorePicker = null
     exportJob?.cancel()
     exportJob = null
     exportRunning = false
     exportProgress = 0f
     exportStage = ExportStage.Composite
+    exportStartMs = 0L
+    exportEndMs = null
+    placement = VideoPlacement()
     lastExport = null
     modelAlignmentToken++
     modelAlignmentJob?.cancel()
     modelAlignmentJob = null
     rawAlignmentKey = null
     rawAlignmentResult = null
+    alignmentUndo = null
     modelAlignmentState = ModelAlignmentState.Idle
     alignmentResultState = AlignmentResultState()
 
@@ -728,8 +1277,9 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     importRoleTokens.clear()
 
     draft = ImportDraft()
-    alignRanges = null
-    audioOffsetMs = 0L
+    projectEditor = null
+    selectedReference = null
+    separateRanges = null
     frameStrips = emptyMap()
     audioWaveforms = emptyMap()
     rangesOwner = null
@@ -738,6 +1288,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
     if (resetSettings) {
       alignmentSettings = AlignmentSettings()
       resultAudioSettings = ResultAudioSettings()
+      audioLinkedToReference = true
       exportQuality = ExportQuality.FHD1080
     }
   }
@@ -766,8 +1317,7 @@ class HepaiViewModel(application: Application) : AndroidViewModel(application) {
   }
 }
 
-private const val EXPORT_STEPS_PER_STAGE = 20
-private const val EXPORT_STEP_MS = 45L
+
 
 private data class RawAlignmentKey(
   val referenceUri: Uri,

@@ -27,4 +27,12 @@ class MediaFormattingTest {
     assertEquals("00:20", formatDuration(20_000L))
     assertEquals("--:--", formatDuration(0L))
   }
+
+  @Test
+  fun playbackClockKeepsOneTenthAndDropsLeadingMinuteZero() {
+    assertEquals("0:06.2", formatPlaybackTime(6_250L))
+    assertEquals("0:00.0", formatPlaybackTime(0L))
+    assertEquals("12:03.4", formatPlaybackTime(723_450L))
+    assertEquals("0:00.0", formatPlaybackTime(-100L))
+  }
 }

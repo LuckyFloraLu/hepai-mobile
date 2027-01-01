@@ -19,14 +19,16 @@ data class AudioWaveform(val peaks: FloatArray)
  * to a small envelope for the timeline. Runs off the main thread.
  */
 internal object AudioWaveformLoader {
-  const val BUCKET_COUNT = 240
+  // One envelope sample per 2 ms. Bound memory for long recordings.
+  fun bucketCountFor(durationMs: Long) = (durationMs / 2).coerceIn(240L, 360_000L).toInt()
+
   private const val DECODE_TIMEOUT_MS = 60_000L
 
   fun load(
     context: Context,
     uri: Uri,
     durationMs: Long,
-    bucketCount: Int = BUCKET_COUNT,
+    bucketCount: Int = bucketCountFor(durationMs),
   ): AudioWaveform? {
     if (durationMs <= 0L || bucketCount <= 0) return null
     val extractor = MediaExtractor()

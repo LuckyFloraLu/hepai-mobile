@@ -15,11 +15,10 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 import java.util.concurrent.Executors
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
@@ -28,8 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Decodes a video at a fixed sampling grid with Media3 FrameExtractor and runs MediaPipe
- * PoseLandmarker on the sampled frames. All FrameExtractor access stays on the main thread;
+ * Decode a fixed sampling grid in one pass, with a seek-based compatibility path.
+ * Media3 control stays on the main thread and GL readback on the processing thread;
  * MediaPipe runs on a dedicated single thread.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -37,10 +36,7 @@ internal object PoseExtractor {
   private const val MODEL_ASSET = "models/pose_landmarker_full.task"
   private const val TAG = "PoseExtractor"
 
-  private class Sample(
-    val bitmap: Bitmap,
-    val timestampMs: Long,
-  )
+  private class DecodeException(cause: Exception) : Exception(cause)
 
   suspend fun extract(
     context: Context,
@@ -48,13 +44,26 @@ internal object PoseExtractor {
     startMs: Long,
     endMs: Long,
     fps: Int,
+    samples: List<PoseSample>? = null,
     onProgress: (Float) -> Unit = {},
+    onFallback: (AlignmentFallback) -> Unit = {},
   ): PoseSequenceData {
-    return try {
-      extractOnce(context, uri, startMs, endMs, fps, preferGpu = true, onProgress = onProgress)
-    } catch (error: PoseGpuException) {
-      Log.w(TAG, "GPU pose inference failed, retrying with CPU", error)
-      extractOnce(context, uri, startMs, endMs, fps, preferGpu = false, onProgress = onProgress)
+    var sequential = true
+    var preferGpu = true
+    while (true) {
+      try {
+        return extractOnce(context, uri, startMs, endMs, fps, samples, preferGpu, sequential, onProgress)
+      } catch (failure: DecodeException) {
+        if (!sequential) throw failure
+        Log.w(TAG, "Sequential decode failed, retrying with FrameExtractor", failure)
+        onFallback(AlignmentFallback.SequentialDecode)
+        sequential = false
+      } catch (failure: PoseGpuException) {
+        if (!preferGpu) throw failure
+        Log.w(TAG, "GPU pose inference failed, retrying with CPU", failure)
+        onFallback(AlignmentFallback.GpuInference)
+        preferGpu = false
+      }
     }
   }
 
@@ -64,7 +73,9 @@ internal object PoseExtractor {
     startMs: Long,
     endMs: Long,
     fps: Int,
+    planned: List<PoseSample>?,
     preferGpu: Boolean,
+    sequential: Boolean,
     onProgress: (Float) -> Unit,
   ): PoseSequenceData {
     require(fps == 5 || fps == 10 || fps == 15) { "姿态采样率必须是 5/10/15 fps" }
@@ -78,33 +89,40 @@ internal object PoseExtractor {
     val extractionStarted = System.nanoTime()
     try {
       return coroutineScope {
-        val channel = Channel<Sample>(capacity = 4)
+        val channel = Channel<PoseFrame>(capacity = 2, onUndeliveredElement = {
+          if (sequential) it.bitmap.recycle()
+        })
         val mediaItem = MediaItem.fromUri(uri)
         val producer =
           launch(Dispatchers.Main.immediate) {
             try {
-              val extractor = FrameExtractor.Builder(appContext, mediaItem).build()
-              try {
-                var grid = ceil(startMs * fps / 1000.0 - 1e-6).toLong()
-                var lastTimestamp = -1L
-                var samples = 0
-                val maxSamples = ((endMs - startMs) * fps / 1000.0).toInt() + fps + 4
-                while (samples < maxSamples) {
-                  val targetMs = grid * 1000L / fps
-                  if (targetMs >= endMs) break
-                  val requestStarted = System.nanoTime()
-                  val frame = extractor.getFrame(targetMs).await()
-                  decodeNanos += System.nanoTime() - requestStarted
-                  val actual = frame.presentationTimeMs
-                  if (actual >= endMs) break
-                  val timestamp = max(actual, lastTimestamp + 1)
-                  lastTimestamp = timestamp
-                  channel.send(Sample(frame.bitmap, timestamp))
-                  samples++
-                  grid = max(grid + 1, floor(actual.toDouble() * fps / 1000.0).toLong() + 1)
+              val grid = PoseFrameGrid(startMs, endMs, fps, planned)
+              if (sequential) {
+                val started = System.nanoTime()
+                try {
+                  SequentialPoseDecoder.decode(appContext, mediaItem, grid, channel)
+                } catch (cancelled: CancellationException) {
+                  throw cancelled
+                } catch (failure: Exception) {
+                  throw DecodeException(failure)
+                } finally {
+                  decodeNanos = System.nanoTime() - started
                 }
-              } finally {
-                extractor.close()
+              } else {
+                val extractor = FrameExtractor.Builder(appContext, mediaItem).build()
+                try {
+                  while (true) {
+                    val target = grid.nextMs ?: break
+                    val started = System.nanoTime()
+                    val frame = extractor.getFrame(target).await()
+                    decodeNanos += System.nanoTime() - started
+                    if (planned == null && frame.presentationTimeMs >= endMs) break
+                    val timestamp = grid.consumeSeek(frame.presentationTimeMs)
+                    channel.send(PoseFrame(frame.bitmap, timestamp))
+                  }
+                } finally {
+                  extractor.close()
+                }
               }
             } catch (error: Throwable) {
               channel.close(error)
@@ -128,6 +146,12 @@ internal object PoseExtractor {
                 val bitmap = fitAnalysisSize(sample.bitmap)
                 val ownedBitmap = bitmap !== sample.bitmap
                 try {
+                  if (width == 0) {
+                    width = bitmap.width
+                    height = bitmap.height
+                  } else if (width != bitmap.width || height != bitmap.height) {
+                    throw IllegalStateException("视频帧尺寸发生变化，无法继续采样")
+                  }
                   val image = BitmapImageBuilder(bitmap).build()
                   prepareNanos += System.nanoTime() - prepareStarted
                   val inferStarted = System.nanoTime()
@@ -143,21 +167,16 @@ internal object PoseExtractor {
                       image.close()
                     }
                   inferNanos += System.nanoTime() - inferStarted
-                  if (width == 0) {
-                    width = bitmap.width
-                    height = bitmap.height
-                  } else if (width != bitmap.width || height != bitmap.height) {
-                    throw IllegalStateException("视频帧尺寸发生变化，无法继续采样")
-                  }
                   times += sample.timestampMs / 1000.0
-                  appendPose(result, bitmap.width, bitmap.height, points)
-                  onProgress(
+                  appendPose(result, width, height, points)
+                  if (planned != null) onProgress(times.size.toFloat() / planned.size)
+                  else onProgress(
                     ((sample.timestampMs - startMs).coerceAtLeast(0L).toFloat() /
                         (endMs - startMs).toFloat())
                       .coerceIn(0f, 1f)
                   )
                 } finally {
-                  if (ownedBitmap) bitmap.recycle()
+                  if (ownedBitmap && sequential) sample.bitmap.recycle()
                 }
               }
               if (times.isEmpty()) throw IllegalStateException("所选区间没有可解码画面")
@@ -173,7 +192,7 @@ internal object PoseExtractor {
     } finally {
       Log.i(
         TAG,
-        "pose ${uri.lastPathSegment ?: "video"}: decode=${decodeNanos / 1_000_000}ms " +
+        "sequential=$sequential producer=${decodeNanos / 1_000_000}ms " +
           "prepare=${prepareNanos / 1_000_000}ms infer=${inferNanos / 1_000_000}ms " +
           "wall=${(System.nanoTime() - extractionStarted) / 1_000_000}ms",
       )

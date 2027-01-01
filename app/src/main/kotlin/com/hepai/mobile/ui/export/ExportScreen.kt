@@ -109,7 +109,6 @@ fun ExportScreen(
                 label = stringResource(
                   when (item) {
                     ExportStage.Composite -> R.string.export_stage_composite
-                    ExportStage.Audio -> R.string.export_stage_audio
                     ExportStage.Save -> R.string.export_stage_save
                   }
                 ),

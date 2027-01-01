@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>合拍 · 不等长选区设计</title>
+<style>
+*{box-sizing:border-box}body{background:#0e0f12;color:#f6f6f8;font:14px system-ui;margin:0;display:flex;align-items:center;justify-content:center;gap:5vw;min-height:100vh;flex-wrap:wrap;padding:24px 0}
+main{width:min(100%,390px);background:#15161a;border-radius:26px;overflow:hidden;border:1px solid #33353a;font-variant-numeric:tabular-nums}
+header,footer,section{display:flex;align-items:center;justify-content:space-between;padding:0 16px;height:48px}
+header,footer,.transport{background:#090a0c}strong,em{color:#cefa56;font-style:normal}
+figure{margin:0;height:clamp(225px,39vh,420px);background:#000 url(assets/practice-poster.jpg) center/contain no-repeat;padding:12px}
+img{width:25%;border-radius:10px;border:1px solid #fafafa77;float:right}
+nav{border-radius:10px;background:#25262b;padding:3px}nav span{display:inline-block;background:#404147;border-radius:8px;padding:6px 12px;margin:0 12px}
+aside{font-size:11px;color:#b9bbc6;margin:6px 12px 10px 48px;display:flex;justify-content:space-between}
+.track{height:56px;margin:0 12px 8px 48px;background:linear-gradient(to right,#0009 var(--start),transparent var(--start) calc(100% - var(--end)),#0009 calc(100% - var(--end))),var(--strip) center top/100% 70% no-repeat,var(--wave) center bottom/100% 30% no-repeat;position:relative}
+.track b{position:absolute;left:-40px;top:18px;font-size:12px}
+.track div{position:absolute;inset:0 var(--end) 0 var(--start);border:2px solid currentColor;border-width:2px 10px;border-radius:5px;pointer-events:none}
+.track div::before,.track div::after{content:"";position:absolute;background:#0b1008;top:30%;bottom:30%;width:3px;left:-6px;border-radius:2px}
+.track div::after{left:auto;right:-6px}
+.track::after{content:"";position:absolute;inset:-6px auto -4px 30%;width:2px;background:white}
+small{display:block;color:#b9bbc6;font-size:11px;margin-top:2px}.summary{justify-content:center;gap:10px;height:32px;font-size:13px}
+footer{height:72px}footer b{padding:13px 20px;border-radius:24px;background:#cefa56;color:#0b1008}
+article{max-width:340px;padding:18px}h1{font-size:27px}h2{font-weight:600;font-size:16px;margin:32px 0 6px}p{color:#b9bbc6;line-height:1.8;margin:0}
+</style>
+<main>
+<header>〈 <b>调整对齐</b><em>换片</em></header>
+<figure><img alt="示范" src="assets/reference-poster.jpg"></figure>
+<section class="transport">00:06.00　/　00:20 <b>▶</b> ↶　　 ↷</section>
+<section><nav>　选区<span>分开选</span>移轨　</nav>−　 1×　 ＋</section>
+<aside>0s <span>5s</span><span>10s</span><span>15s</span>20s</aside>
+<div class="track" style="--strip:url(assets/reference-strip.jpg);--wave:url(assets/reference-wave.svg);--start:15%;--end:45%;color:#8fdcff"><b>示范</b><div></div></div>
+<div class="track" style="--strip:url(assets/practice-strip.jpg);--wave:url(assets/practice-wave.svg);--start:10%;--end:30%;color:#cefa56"><b>原片</b><div></div></div>
+<section class="summary">原片 12.00 s → 示范 8.00 s <strong>1.50×</strong></section>
+<section><span>设起点<small>00:02.00</small></span><strong>↻ 线性循环</strong><span>设终点<small>00:14.00</small></span></section>
+<footer>波形　 对齐设置 <b>✦ 智能对齐</b></footer>
+</main>
+<article>
+<strong>合拍　/　双轨时间轴</strong>
+<h1>先对齐首尾，再匹配动作</h1>
+<h2>01　分开选</h2><p>不等长视频默认选中两段全片。拖动两轨手柄可调整选区。绿色标示正在编辑的选区。两段各至少 0.5 秒。</p>
+<h2>02　线性预览</h2><p>原片 12 秒、示范 8 秒时，自动按 1.50 倍速对齐。点播放预览一次，也可循环。可随时暂停调整，原片保持不变。</p>
+<h2>03　智能对齐</h2><p>自动按相同进度取帧，再匹配中间动作。完成后仅替换选中的原片段，前后画面保留。</p>
+</article>
+</html>

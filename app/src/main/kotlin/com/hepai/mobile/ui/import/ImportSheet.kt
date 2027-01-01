@@ -80,6 +80,7 @@ fun ImportSheet(
   val isReplacing = mode == ImportSheetMode.Replace
   val isAgain = mode == ImportSheetMode.Again
   val mediaChanged = isReplacing && draft.mediaChangedFrom(originalDraft)
+  val separate = !draft.isBusy && draft.ready?.differentDurations == true && (!isReplacing || mediaChanged)
   val sheetState =
     rememberBottomSheetState(
       initialValue = SheetValue.Hidden,
@@ -184,7 +185,11 @@ fun ImportSheet(
           Text(
             text =
               stringResource(
-                if (isAgain) R.string.import_again_note else R.string.import_pair_tip
+                when {
+                  separate -> R.string.import_linear_tip
+                  isAgain -> R.string.import_again_note
+                  else -> R.string.import_pair_tip
+                }
               ),
             color = HepaiColors.Muted,
             fontSize = 13.sp,
@@ -200,6 +205,7 @@ fun ImportSheet(
           when {
             isReplacing && !mediaChanged -> stringResource(R.string.import_return)
             isReplacing -> stringResource(R.string.import_apply_replace)
+            separate -> stringResource(R.string.import_linear_next)
             else -> stringResource(R.string.import_next)
           }
         if (ready) {

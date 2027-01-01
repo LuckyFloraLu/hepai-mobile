@@ -84,6 +84,8 @@ internal fun AlignPreview(
   practiceLabel: String? = null,
   referenceLabel: String? = null,
   compare: Boolean = false,
+  blankPractice: Boolean = false,
+  blankReference: Boolean = false,
   onHoldStart: (() -> Unit)? = null,
   onHoldEnd: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
@@ -102,6 +104,8 @@ internal fun AlignPreview(
       onChangeMedia = onChangeMedia,
       practiceLabel = resolvedPracticeLabel,
       referenceLabel = resolvedReferenceLabel,
+      blankPractice = blankPractice,
+      blankReference = blankReference,
       onHoldStart = onHoldStart,
       onHoldEnd = onHoldEnd,
       modifier = modifier,
@@ -156,14 +160,16 @@ internal fun AlignPreview(
         .zIndex(1f)
     val mainModifier = Modifier.fillMaxSize().zIndex(0f)
 
-    TextureVideoPlayer(
-      player = practicePlayer,
-      modifier = if (practiceIsSmall) pipModifier else mainModifier,
-    )
-    TextureVideoPlayer(
-      player = referencePlayer,
-      modifier = if (practiceIsSmall) mainModifier else pipModifier,
-    )
+    Box(modifier = if (practiceIsSmall) pipModifier else mainModifier) {
+      TextureVideoPlayer(player = practicePlayer, modifier = Modifier.fillMaxSize())
+      if (blankPractice) {
+        Box(Modifier.fillMaxSize().background(HepaiColors.VideoBackground))
+      }
+    }
+    Box(modifier = if (practiceIsSmall) mainModifier else pipModifier) {
+      TextureVideoPlayer(player = referencePlayer, modifier = Modifier.fillMaxSize())
+      if (blankReference) Box(Modifier.fillMaxSize().background(HepaiColors.VideoBackground))
+    }
 
     Box(
       modifier =
@@ -381,6 +387,8 @@ private fun CompareVideoStage(
   onChangeMedia: () -> Unit,
   practiceLabel: String,
   referenceLabel: String,
+  blankPractice: Boolean,
+  blankReference: Boolean,
   onHoldStart: (() -> Unit)?,
   onHoldEnd: (() -> Unit)?,
   modifier: Modifier = Modifier,
@@ -393,14 +401,16 @@ private fun CompareVideoStage(
 
   Box(modifier.background(HepaiColors.VideoBackground)) {
     Row(Modifier.fillMaxSize()) {
-      TextureVideoPlayer(
-        player = referencePlayer,
-        modifier = Modifier.weight(1f).fillMaxHeight(),
-      )
-      TextureVideoPlayer(
-        player = practicePlayer,
-        modifier = Modifier.weight(1f).fillMaxHeight(),
-      )
+      Box(Modifier.weight(1f).fillMaxHeight()) {
+        TextureVideoPlayer(player = referencePlayer, modifier = Modifier.fillMaxSize())
+        if (blankReference) Box(Modifier.fillMaxSize().background(HepaiColors.VideoBackground))
+      }
+      Box(Modifier.weight(1f).fillMaxHeight()) {
+        TextureVideoPlayer(player = practicePlayer, modifier = Modifier.fillMaxSize())
+        if (blankPractice) {
+          Box(Modifier.fillMaxSize().background(HepaiColors.VideoBackground))
+        }
+      }
     }
     Row(Modifier.fillMaxWidth().padding(12.dp).zIndex(.6f)) {
       Box(Modifier.weight(1f)) { VideoRoleLabel(referenceLabel) }

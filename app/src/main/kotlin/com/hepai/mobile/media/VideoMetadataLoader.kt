@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
  * 从系统选片入口拿到的 content URI 读取展示所需的元数据。
  * 这里只做读取，不复制素材；调用方需要在后台线程执行。
  */
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 object VideoMetadataLoader {
   private const val THUMBNAIL_PX = 320
 

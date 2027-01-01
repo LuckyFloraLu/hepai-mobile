@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -35,6 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -42,13 +44,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hepai.mobile.ExportQuality
+import com.hepai.mobile.ExportRange
 import com.hepai.mobile.R
 import com.hepai.mobile.ResultAudioSettings
 import com.hepai.mobile.ResultAudioSource
+import com.hepai.mobile.audioSourceDurationMs
+import com.hepai.mobile.normalizeResultAudio
 import com.hepai.mobile.engine.ModelAlignmentResult
 import com.hepai.mobile.media.VideoAsset
 import com.hepai.mobile.media.formatDuration
+import com.hepai.mobile.media.formatPlaybackTime
 import com.hepai.mobile.ui.align.ModelAlignmentResultContent
+import com.hepai.mobile.ui.components.HepaiCompactTextButton
 import com.hepai.mobile.ui.components.HepaiOptionPill
 import com.hepai.mobile.ui.components.HepaiPillAction
 import com.hepai.mobile.ui.components.HepaiSheetActions
@@ -57,12 +64,19 @@ import com.hepai.mobile.ui.components.HepaiSheetHeader
 import com.hepai.mobile.ui.components.HepaiTextButton
 import com.hepai.mobile.ui.lumo.components.Slider as LumoSlider
 import com.hepai.mobile.ui.theme.HepaiColors
+import kotlin.math.roundToLong
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ResultMusicSheet(
   settings: ResultAudioSettings,
   isPlaying: Boolean,
+  referenceDurationMs: Long,
+  practiceDurationMs: Long,
+  referencePlayheadMs: Long,
+  practicePlayheadMs: Long,
+  resultClipEndMs: Long,
+  playheadMs: Long,
   onSettingsChange: (ResultAudioSettings) -> Unit,
   onTogglePlay: () -> Unit,
   onApply: () -> Unit,
@@ -73,6 +87,9 @@ internal fun ResultMusicSheet(
       initialValue = SheetValue.Hidden,
       enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
+  val volumeLabel = stringResource(R.string.result_music_volume)
+  val audioStartLabel = stringResource(R.string.result_audio_clip_start)
+  val audioOffsetLabel = stringResource(R.string.result_audio_clip_offset)
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
@@ -96,11 +113,25 @@ internal fun ResultMusicSheet(
             .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        val update: (ResultAudioSettings) -> Unit = { next ->
+          onSettingsChange(normalizeResultAudio(next, referenceDurationMs, practiceDurationMs))
+        }
+        val sourceDurationMs =
+          audioSourceDurationMs(settings.source, referenceDurationMs, practiceDurationMs)
+        val sourcePlayheadMs =
+          if (settings.source == ResultAudioSource.Reference) {
+            referencePlayheadMs
+          } else {
+            practicePlayheadMs
+          }
+        val offsetMaxMs = maxOf(resultClipEndMs, settings.offsetMs, 1L)
+        val offsetMinMs = minOf(-sourceDurationMs, settings.offsetMs)
+        val offsetSpanMs = offsetMaxMs - offsetMinMs
         ResultAudioSource.entries.forEach { source ->
           ResultAudioChoice(
             source = source,
             selected = settings.source == source,
-            onClick = { onSettingsChange(settings.copy(source = source)) },
+            onClick = { update(settings.copy(source = source)) },
           )
         }
         if (settings.source != ResultAudioSource.Mute) {
@@ -123,9 +154,103 @@ internal fun ResultMusicSheet(
           }
           LumoSlider(
             value = settings.volume,
-            onValueChange = { onSettingsChange(settings.copy(volume = it)) },
+            onValueChange = { update(settings.copy(volume = it)) },
             valueRange = 0f..1f,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            modifier =
+              Modifier.fillMaxWidth().height(48.dp).semantics {
+                contentDescription = volumeLabel
+              },
+          )
+        }
+        if (settings.source != ResultAudioSource.Mute) {
+          Spacer(Modifier.height(8.dp))
+          HorizontalDivider(color = HepaiColors.Line)
+          Spacer(Modifier.height(4.dp))
+          Text(
+            text = stringResource(R.string.result_audio_alignment_section),
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+          )
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+              text = stringResource(R.string.result_audio_clip_start),
+              color = MaterialTheme.colorScheme.onBackground,
+              fontSize = 14.sp,
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              text = formatPlaybackTime(settings.sourceStartMs),
+              color = HepaiColors.Muted,
+              fontSize = 13.sp,
+            )
+            Spacer(Modifier.width(4.dp))
+            HepaiCompactTextButton(
+              text = stringResource(R.string.result_audio_take_current),
+              onClick = {
+                update(
+                  settings.copy(
+                    sourceStartMs =
+                      sourcePlayheadMs.coerceIn(0L, (sourceDurationMs - 1L).coerceAtLeast(0L))
+                  )
+                )
+              },
+            )
+          }
+          LumoSlider(
+            value =
+              if (sourceDurationMs > 0L) {
+                settings.sourceStartMs.toFloat() / sourceDurationMs
+              } else {
+                0f
+              },
+            onValueChange = { fraction ->
+              update(
+                settings.copy(
+                  sourceStartMs = (fraction * sourceDurationMs).roundToLong()
+                )
+              )
+            },
+            enabled = sourceDurationMs > 0L,
+            modifier =
+              Modifier.fillMaxWidth().height(48.dp).semantics {
+                contentDescription = audioStartLabel
+              },
+          )
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+              text = stringResource(R.string.result_audio_clip_offset),
+              color = MaterialTheme.colorScheme.onBackground,
+              fontSize = 14.sp,
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              text = com.hepai.mobile.ui.components.stamp(settings.offsetMs),
+              color = HepaiColors.Muted,
+              fontSize = 13.sp,
+            )
+            Spacer(Modifier.width(4.dp))
+            HepaiCompactTextButton(
+              text = stringResource(R.string.result_audio_take_current),
+              onClick = { update(settings.copy(offsetMs = playheadMs)) },
+            )
+          }
+          LumoSlider(
+            value = (settings.offsetMs - offsetMinMs).toFloat() / offsetSpanMs,
+            onValueChange = { fraction ->
+              update(settings.copy(offsetMs = offsetMinMs + (fraction * offsetSpanMs).roundToLong()))
+            },
+            enabled = sourceDurationMs > 0L,
+            modifier =
+              Modifier.fillMaxWidth().height(48.dp).semantics {
+                contentDescription = audioOffsetLabel
+              },
+          )
+          Text(
+            text = stringResource(R.string.result_audio_alignment_note),
+            color = HepaiColors.Muted,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
           )
         }
         Spacer(Modifier.height(12.dp))
@@ -254,10 +379,12 @@ internal fun ResultDetailsSheet(
 @Composable
 internal fun ExportSpecSheet(
   practice: VideoAsset,
-  durationMs: Long,
+  commonDurationMs: Long,
   quality: ExportQuality,
   audioSource: ResultAudioSource,
+  exportRange: ExportRange,
   onQualityChange: (ExportQuality) -> Unit,
+  onExportRangeChange: (startMs: Long, endMs: Long) -> Unit,
   onDismiss: () -> Unit,
   onStart: () -> Unit,
 ) {
@@ -329,7 +456,7 @@ internal fun ExportSpecSheet(
             Text(
               text = stringResource(
                 R.string.export_media_subtitle,
-                "${formatDuration(durationMs)} · ${aspectRatioLabel(practice.width, practice.height)}",
+                "${formatDuration(practice.durationMs)} · ${aspectRatioLabel(practice.width, practice.height)}",
               ),
               color = HepaiColors.Muted,
               fontSize = 13.sp,
@@ -338,6 +465,72 @@ internal fun ExportSpecSheet(
           }
         }
         Spacer(Modifier.height(18.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            text = stringResource(R.string.export_range_title),
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+          )
+          HepaiCompactTextButton(
+            text = stringResource(R.string.export_range_full),
+            onClick = { onExportRangeChange(0L, commonDurationMs) },
+            enabled = exportRange.startMs > 0L || exportRange.endMs < commonDurationMs,
+          )
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth()) {
+          Column(Modifier.weight(1f)) {
+            Text(
+              text = stringResource(R.string.export_range_start),
+              color = HepaiColors.Muted,
+              fontSize = 12.sp,
+            )
+            Text(
+              text = formatPlaybackTime(exportRange.startMs),
+              color = MaterialTheme.colorScheme.onBackground,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+          Column(Modifier.weight(1f)) {
+            Text(
+              text = stringResource(R.string.export_range_end),
+              color = HepaiColors.Muted,
+              fontSize = 12.sp,
+            )
+            Text(
+              text =
+                if (exportRange.endMs >= commonDurationMs) {
+                  stringResource(R.string.export_range_end_at_tail)
+                } else {
+                  formatPlaybackTime(exportRange.endMs)
+                },
+              color = MaterialTheme.colorScheme.onBackground,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            text = stringResource(R.string.export_range_timeline_hint),
+            color = HepaiColors.Muted,
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f),
+          )
+          Text(
+            text = stringResource(
+              R.string.export_range_duration,
+              formatPlaybackTime(exportRange.durationMs),
+            ),
+            color = HepaiColors.Muted,
+            fontSize = 12.sp,
+          )
+        }
+        Spacer(Modifier.height(16.dp))
         Text(
           text = stringResource(R.string.export_quality),
           color = MaterialTheme.colorScheme.onBackground,
@@ -378,7 +571,7 @@ internal fun ExportSpecSheet(
         }
         Spacer(Modifier.height(14.dp))
         Text(
-          text = stringResource(R.string.export_simulated_note),
+          text = stringResource(R.string.export_note),
           color = HepaiColors.Muted,
           fontSize = 13.sp,
           lineHeight = 19.sp,

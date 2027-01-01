@@ -16,11 +16,10 @@ import kotlinx.coroutines.withContext
 /**
  * 抽帧生成对齐面板里的缩略图条。调用方需要在后台线程执行。
  *
- * 首选 Media3 [FrameExtractor]：它和预览 / 姿态提取共用同一套解码链路，iPhone 的
- * HEVC MOV 这类 MediaMetadataRetriever 抽不出帧的素材也能拿到画面。只有 Media3 也失败时
- * 才退回 [MediaMetadataRetriever]。
+ * 先在后台请求缩小后的关键帧，减少预览启动时的解码竞争。
+ * 系统提取器无法读取的 HEVC MOV 等素材仍走 Media3。
  */
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 object VideoFrameStripLoader {
   private const val FRAME_COUNT = 10
   private const val FRAME_MAX_PX = 160
@@ -34,14 +33,12 @@ object VideoFrameStripLoader {
   ): List<Bitmap> {
     if (durationMs <= 0L || frameCount <= 0) return emptyList()
 
-    val extracted =
-      withContext(Dispatchers.Main.immediate) {
-        loadWithFrameExtractor(context.applicationContext, uri, durationMs, frameCount)
-      }
-    if (extracted.isNotEmpty()) return extracted
-
-    return withContext(Dispatchers.IO) {
+    val frames = withContext(Dispatchers.IO) {
       loadWithRetriever(context, uri, durationMs, rotationDegrees, frameCount)
+    }
+    if (frames.isNotEmpty()) return frames
+    return withContext(Dispatchers.Main.immediate) {
+      loadWithFrameExtractor(context.applicationContext, uri, durationMs, frameCount)
     }
   }
 

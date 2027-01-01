@@ -1,8 +1,9 @@
 package com.hepai.mobile.ui.result
 
+import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,7 +49,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -58,22 +59,26 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import com.hepai.mobile.media.PreviewSeek
+import com.hepai.mobile.ui.components.PreviewMute
 import androidx.media3.exoplayer.ExoPlayer
+import com.hepai.mobile.PracticeTimeline
 import com.hepai.mobile.ExportQuality
+import com.hepai.mobile.ExportRange
 import com.hepai.mobile.R
 import com.hepai.mobile.ResultAudioSettings
+import com.hepai.mobile.audioSourceDurationMs
+import com.hepai.mobile.normalizeResultAudio
 import com.hepai.mobile.ResultAudioSource
 import com.hepai.mobile.engine.ModelAlignmentResult
+import com.hepai.mobile.media.AudioWaveform
 import com.hepai.mobile.media.VideoAsset
-import com.hepai.mobile.media.formatDuration
 import com.hepai.mobile.ui.align.AlignPreview
+import com.hepai.mobile.ui.components.HepaiCompactTextButton
 import com.hepai.mobile.ui.components.HepaiPillAction
 import com.hepai.mobile.ui.lumo.components.IconButton as LumoIconButton
 import com.hepai.mobile.ui.lumo.components.IconButtonVariant as LumoIconButtonVariant
-import com.hepai.mobile.ui.lumo.components.Slider as LumoSlider
 import com.hepai.mobile.ui.theme.HepaiColors
-import kotlin.math.abs
-import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -86,14 +91,28 @@ import kotlinx.coroutines.isActive
 fun ResultScreen(
   reference: VideoAsset,
   practice: VideoAsset,
-  result: ModelAlignmentResult,
+  result: ModelAlignmentResult?,
+  plan: PracticeTimeline,
+  referenceFrames: List<Bitmap>,
+  practiceFrames: List<Bitmap>,
+  referenceWaveform: AudioWaveform?,
+  practiceWaveform: AudioWaveform?,
+  resultReferenceStartMs: Long,
+  resultClipStartMs: Long,
+  commonDurationMs: Long,
   audioSettings: ResultAudioSettings,
   exportQuality: ExportQuality,
+  exportRange: ExportRange,
   onBack: () -> Unit,
   onHome: () -> Unit,
   onAdjust: () -> Unit,
-  onAudioSettingsChange: (ResultAudioSettings) -> Unit,
+  onDeleteProject: () -> Unit,
+  onUndoAlignment: (() -> Unit)?,
+  onAudioSettingsChange: (ResultAudioSettings, Boolean) -> Unit,
+  onReferenceStartChange: (Long) -> Unit,
+  onResultClipStartChange: (Long) -> Unit,
   onExportQualityChange: (ExportQuality) -> Unit,
+  onExportRangeChange: (Long, Long) -> Unit,
   onStartExport: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -101,14 +120,24 @@ fun ResultScreen(
   val lifecycleOwner = LocalLifecycleOwner.current
   val referencePlayer = remember(reference.uri) { createResultPlayer(context) }
   val practicePlayer = remember(practice.uri) { createResultPlayer(context) }
-  val previewMap = remember(result) { AlignmentPreviewMap.from(result) }
-  val durationMs = (result.referenceEndMs - result.referenceStartMs).coerceAtLeast(1L)
+  val resultAudioPlayer = remember { createResultAudioPlayer(context) }
+  val referenceSeek = remember(referencePlayer) { PreviewSeek(referencePlayer) }
+  val practiceSeek = remember(practicePlayer) { PreviewSeek(practicePlayer) }
+  val soundtrack = remember(resultAudioPlayer, reference.uri, practice.uri) {
+    SoundtrackPlayback(resultAudioPlayer, reference.uri, practice.uri, reference.durationMs, practice.durationMs)
+  }
+  val durationMs = commonDurationMs
+  val hasEdits = plan.alignedSections.isNotEmpty()
+  val alignedLabel = stringResource(if (result == null) R.string.result_linear else R.string.result_aligned)
+  val referenceDurationMs = reference.durationMs
+  val practiceDurationMs = practice.durationMs
 
   var referenceReady by remember(referencePlayer) { mutableStateOf(false) }
   var practiceReady by remember(practicePlayer) { mutableStateOf(false) }
   var playbackError by remember(referencePlayer, practicePlayer) { mutableStateOf(false) }
   var isPlaying by remember { mutableStateOf(false) }
-  var elapsedMs by remember { mutableStateOf(0L) }
+  val elapsed = remember { mutableLongStateOf(0L) }
+  var elapsedMs by elapsed
   var autoStarted by remember { mutableStateOf(false) }
   var muted by rememberSaveable { mutableStateOf(true) }
   var compare by rememberSaveable { mutableStateOf(false) }
@@ -119,41 +148,89 @@ fun ResultScreen(
   var showExport by rememberSaveable { mutableStateOf(false) }
   var musicDraft by remember { mutableStateOf<ResultAudioSettings?>(null) }
   var mutedBeforeMusic by remember { mutableStateOf(true) }
+  var looping by remember { mutableStateOf(false) }
+  var inspected by remember { mutableStateOf<Long?>(null) }
   var scrubbing by remember { mutableStateOf(false) }
   var resumeAfterScrub by remember { mutableStateOf(false) }
 
-  val activeAudio = musicDraft ?: audioSettings
-  val effectiveOriginal = showOriginal || holdRaw
+  val activeAudio =
+    normalizeResultAudio(musicDraft ?: audioSettings, referenceDurationMs, practiceDurationMs)
+  // During a live music preview, combine slider changes into one reposition after the drag.
+  var audition by remember { mutableStateOf(activeAudio) }
+  LaunchedEffect(showMusic, isPlaying, activeAudio.source, activeAudio.sourceStartMs, activeAudio.offsetMs) {
+    if (showMusic && isPlaying && audition.source == activeAudio.source) delay(100L)
+    audition = activeAudio
+  }
+  val playbackAudio = if (showMusic && isPlaying && audition.source == activeAudio.source) audition else activeAudio
+  val effectiveOriginal = !hasEdits || showOriginal || holdRaw
   val playbackEnabled =
     referenceReady && practiceReady && !playbackError && durationMs > 0L
   val practiceAspect =
     if (practice.height > 0) practice.width.toFloat() / practice.height else 9f / 16f
   val referenceAspect =
     if (reference.height > 0) reference.width.toFloat() / reference.height else 9f / 16f
+  // Comparing the original may reveal a longer tail. Keep export handles on
+  // the committed movie clock, independent of the visible track.
+  val visibleDurationMs = if (effectiveOriginal) practiceDurationMs else plan.durationMs
+  val resultClipEndMs = resultClipStartMs + visibleDurationMs
+  val bounds = previewBounds(
+    resultReferenceStartMs, referenceDurationMs, resultClipStartMs,
+    activeAudio.offsetMs.takeUnless { activeAudio.source == ResultAudioSource.Mute }, maxOf(durationMs, resultClipEndMs),
+  )
+  val referenceActive by remember(resultReferenceStartMs, referenceDurationMs) {
+    derivedStateOf { (inspected ?: elapsedMs) - resultReferenceStartMs in 0L..referenceDurationMs }
+  }
+  val resultClipActive by remember(resultClipStartMs, resultClipEndMs) {
+    derivedStateOf { (inspected ?: elapsedMs) in resultClipStartMs..resultClipEndMs }
+  }
+  val selectedAudioDurationMs =
+    audioSourceDurationMs(activeAudio.source, referenceDurationMs, practiceDurationMs)
+  val selectedWaveform =
+    when (activeAudio.source) {
+      ResultAudioSource.Reference -> referenceWaveform
+      ResultAudioSource.Practice -> practiceWaveform
+      ResultAudioSource.Mute -> null
+    }
 
   val pauseAll: () -> Unit = {
+    looping = false
     isPlaying = false
     referencePlayer.pause()
     practicePlayer.pause()
+    resultAudioPlayer.pause()
   }
+
+  val syncPlayers: (Long, Boolean) -> Unit = { requested, shouldPlay ->
+    val common = bounds.clamp(requested)
+    soundtrack.sync(playbackAudio, common, shouldPlay && !muted && !scrubbing)
+    val local = common - resultClipStartMs
+    val clipActive = local in 0L until visibleDurationMs || (!shouldPlay && local == visibleDurationMs)
+    if (clipActive) {
+      val sourceMs = if (effectiveOriginal) local else plan.sourceMs(local)
+      val safeSource = sourceMs.coerceIn(0L, practiceDurationMs)
+      val speed = if (effectiveOriginal) 1f else plan.speedAtSource(safeSource * 1000L)
+      practiceSeek.sync(safeSource, shouldPlay, scrubbing, speed, isClock = soundtrack.clockMs() == null)
+    } else {
+      practiceSeek.sync(null, false, scrubbing)
+    }
+
+    val referenceSource = guideTime(common, resultReferenceStartMs, referenceDurationMs)
+    referenceSeek.sync(referenceSource, shouldPlay && referenceSource != null && referenceSource < referenceDurationMs, scrubbing)
+  }
+
   val seekToElapsed: (Long) -> Unit = { requested ->
-    val safe = requested.coerceIn(0L, durationMs)
+    val safe = bounds.clamp(requested)
     elapsedMs = safe
-    referencePlayer.seekTo(result.referenceStartMs + safe)
-    practicePlayer.seekTo(practiceTargetMs(result, previewMap, safe, effectiveOriginal))
-    practicePlayer.setPlaybackSpeed(
-      practiceSpeed(result, previewMap, safe, effectiveOriginal)
-    )
+    syncPlayers(safe, false)
   }
   val playAll: () -> Unit = {
     if (playbackEnabled && !isPlaying) {
-      if (elapsedMs >= durationMs - 24L) seekToElapsed(0L)
-      referencePlayer.play()
-      practicePlayer.setPlaybackSpeed(
-        practiceSpeed(result, previewMap, elapsedMs, effectiveOriginal)
-      )
-      practicePlayer.play()
+      if (elapsedMs >= bounds.end - 24L) {
+        elapsedMs = 0L
+        syncPlayers(0L, false)
+      }
       isPlaying = true
+      syncPlayers(elapsedMs, true)
     }
   }
   val togglePlay: () -> Unit = { if (isPlaying) pauseAll() else playAll() }
@@ -161,7 +238,7 @@ fun ResultScreen(
   val openMusicSheet: () -> Unit = {
     pauseAll()
     mutedBeforeMusic = muted
-    musicDraft = audioSettings
+    musicDraft = activeAudio
     showMusic = true
   }
   val toggleMusicPreview: () -> Unit = {
@@ -189,7 +266,7 @@ fun ResultScreen(
     practicePlayer.prepare()
   }
 
-  DisposableEffect(lifecycleOwner, referencePlayer, practicePlayer) {
+  DisposableEffect(lifecycleOwner, referencePlayer, practicePlayer, resultAudioPlayer) {
     val referenceListener =
       object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -201,6 +278,7 @@ fun ResultScreen(
           isPlaying = false
           referencePlayer.pause()
           practicePlayer.pause()
+          resultAudioPlayer.pause()
         }
       }
     val practiceListener =
@@ -214,6 +292,7 @@ fun ResultScreen(
           isPlaying = false
           referencePlayer.pause()
           practicePlayer.pause()
+          resultAudioPlayer.pause()
         }
       }
     val lifecycleObserver =
@@ -222,6 +301,7 @@ fun ResultScreen(
           isPlaying = false
           referencePlayer.pause()
           practicePlayer.pause()
+          resultAudioPlayer.pause()
         }
       }
     referencePlayer.addListener(referenceListener)
@@ -231,28 +311,96 @@ fun ResultScreen(
       lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
       referencePlayer.removeListener(referenceListener)
       practicePlayer.removeListener(practiceListener)
+      practiceSeek.endPreview()
+      referenceSeek.endPreview()
       referencePlayer.release()
       practicePlayer.release()
+      resultAudioPlayer.release()
     }
   }
 
-  LaunchedEffect(activeAudio, muted) {
-    referencePlayer.volume =
-      if (!muted && activeAudio.source == ResultAudioSource.Reference) {
-        activeAudio.volume
-      } else {
-        0f
+  LaunchedEffect(activeAudio.source, activeAudio.volume, muted, resultAudioPlayer) {
+    val gain =
+      if (muted || activeAudio.source == ResultAudioSource.Mute) 0f else activeAudio.volume
+    referencePlayer.volume = 0f
+    practicePlayer.volume = 0f
+    resultAudioPlayer.volume = gain
+  }
+
+  // Switching between original and aligned intentionally changes the source mapping.
+  var displayedOriginal by remember(practicePlayer) { mutableStateOf(effectiveOriginal) }
+  // Audio advances continuously. Only silent sections need the video or wall clock.
+  LaunchedEffect(
+    isPlaying,
+    scrubbing,
+    looping,
+    playbackEnabled,
+    durationMs,
+    bounds,
+    resultReferenceStartMs,
+    resultClipStartMs,
+    effectiveOriginal,
+    plan,
+    playbackAudio.source,
+    playbackAudio.sourceStartMs,
+    playbackAudio.offsetMs,
+    muted,
+    referenceDurationMs,
+    practiceDurationMs,
+  ) {
+    elapsedMs = bounds.clamp(elapsedMs)
+    if (displayedOriginal != effectiveOriginal) {
+      displayedOriginal = effectiveOriginal
+      val local = elapsedMs - resultClipStartMs
+      if (isPlaying && local in 0L until visibleDurationMs) {
+        practiceSeek.settle(if (effectiveOriginal) local else plan.sourceMs(local))
       }
-    practicePlayer.volume =
-      if (!muted && activeAudio.source == ResultAudioSource.Practice) {
-        activeAudio.volume
-      } else {
-        0f
+    }
+    if (!isPlaying) {
+      syncPlayers(inspected ?: elapsedMs, false)
+      return@LaunchedEffect
+    }
+    if (!playbackEnabled) {
+      pauseAll()
+      return@LaunchedEffect
+    }
+    syncPlayers(elapsedMs, true)
+    var last = SystemClock.elapsedRealtime()
+    while (isActive) {
+      val now = SystemClock.elapsedRealtime()
+      val delta = (now - last).coerceAtLeast(0L)
+      last = now
+      val audioTime = soundtrack.clockMs()
+      val next = when {
+        audioTime != null -> maxOf(elapsedMs, audioTime)
+        elapsedMs !in resultClipStartMs until resultClipEndMs -> elapsedMs + delta
+        practicePlayer.playbackState == Player.STATE_ENDED -> resultClipEndMs
+        else -> {
+          val pos = practicePlayer.currentPosition
+          val local = if (effectiveOriginal) pos else plan.outputMs(pos)
+          maxOf(elapsedMs, resultClipStartMs + local)
+        }
+      }.coerceIn(bounds.start, bounds.end)
+      if (looping && next >= exportRange.endMs) {
+        elapsedMs = exportRange.startMs
+        syncPlayers(elapsedMs, false)
+        syncPlayers(elapsedMs, true)
+        delay(33L)
+        continue
       }
+      elapsedMs = next
+      syncPlayers(next, true)
+      if (next >= bounds.end - 16L) {
+        pauseAll()
+        elapsedMs = bounds.end
+        break
+      }
+      delay(33L)
+    }
   }
 
   // 第一次两份媒体都就绪时自动播放，和原型的结果页一致。
-  LaunchedEffect(practiceReady, referenceReady, previewMap) {
+  LaunchedEffect(practiceReady, referenceReady, plan) {
     if (
       practiceReady &&
         referenceReady &&
@@ -263,110 +411,138 @@ fun ResultScreen(
         !showExport
     ) {
       autoStarted = true
-      seekToElapsed(0L)
-      referencePlayer.play()
-      practicePlayer.play()
+      elapsedMs = 0L
       isPlaying = true
+      syncPlayers(0L, true)
     }
   }
 
-  // 切到原片、并排或长按回到对齐后时，原片播放器要立刻落在对应的源时间。
-  LaunchedEffect(effectiveOriginal, playbackEnabled) {
-    if (!playbackEnabled) return@LaunchedEffect
-    practicePlayer.seekTo(practiceTargetMs(result, previewMap, elapsedMs, effectiveOriginal))
-    practicePlayer.setPlaybackSpeed(
-      practiceSpeed(result, previewMap, elapsedMs, effectiveOriginal)
-    )
-    if (isPlaying) practicePlayer.play()
+  BackHandler(enabled = !(showMusic || showDetails || showExport)) {
+    pauseAll()
+    onBack()
   }
-
-  // 示范视频是结果时间线的母钟；原片播放器跟着映射变速，并定期纠正漂移。
-  LaunchedEffect(isPlaying, effectiveOriginal, playbackEnabled, previewMap) {
-    if (!isPlaying) return@LaunchedEffect
-    while (isActive) {
-      val referencePosition = referencePlayer.currentPosition
-      val elapsed = (referencePosition - result.referenceStartMs).coerceIn(0L, durationMs)
-      elapsedMs = elapsed
-      if (referencePosition >= result.referenceEndMs - 16L || elapsed >= durationMs - 16L) {
-        elapsedMs = durationMs
-        referencePlayer.pause()
-        practicePlayer.pause()
-        isPlaying = false
-        break
-      }
-      val target = practiceTargetMs(result, previewMap, elapsed, effectiveOriginal)
-      if (abs(practicePlayer.currentPosition - target) > 140L) {
-        practicePlayer.seekTo(target)
-      }
-      val speed = practiceSpeed(result, previewMap, elapsed, effectiveOriginal)
-      if (abs(practicePlayer.playbackParameters.speed - speed) > 0.02f) {
-        practicePlayer.setPlaybackSpeed(speed)
-      }
-      delay(33L)
-    }
-  }
-
-  BackHandler(enabled = !(showMusic || showDetails || showExport)) { onBack() }
 
   Column(modifier = modifier.fillMaxSize().background(HepaiColors.VideoBackground)) {
-    ResultTopBar(onBack = onBack, onHome = onHome)
-    AlignPreview(
-      practicePlayer = practicePlayer,
-      referencePlayer = referencePlayer,
-      practiceAspect = practiceAspect,
-      referenceAspect = referenceAspect,
-      practiceReady = practiceReady,
-      referenceReady = referenceReady,
-      playbackError = playbackError,
-      isPlaying = isPlaying,
-      onTogglePlay = togglePlay,
-      onChangeMedia = onAdjust,
-      practiceLabel = stringResource(
-        if (effectiveOriginal) R.string.result_original else R.string.result_aligned
-      ),
-      referenceLabel = stringResource(R.string.align_preview_reference),
-      compare = compare,
-      onHoldStart = { holdRaw = true },
-      onHoldEnd = { holdRaw = false },
-      modifier = Modifier.weight(1f).fillMaxWidth(),
+    ResultTopBar(
+      onBack = {
+        pauseAll()
+        onBack()
+      },
+      onHome = {
+        pauseAll()
+        onHome()
+      },
+      onDeleteProject = {
+        pauseAll()
+        onDeleteProject()
+      },
     )
-
-    ResultPlayerBar(
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+      AlignPreview(
+        practicePlayer = practicePlayer,
+        referencePlayer = referencePlayer,
+        practiceAspect = practiceAspect,
+        referenceAspect = referenceAspect,
+        practiceReady = practiceReady,
+        referenceReady = referenceReady,
+        playbackError = playbackError,
+        isPlaying = isPlaying,
+        onTogglePlay = togglePlay,
+        onChangeMedia = onAdjust,
+        practiceLabel = if (effectiveOriginal) stringResource(R.string.result_original) else alignedLabel,
+        referenceLabel = stringResource(R.string.align_preview_reference),
+        compare = compare,
+        blankPractice = !resultClipActive,
+        blankReference = !referenceActive,
+        onHoldStart = { holdRaw = true },
+        onHoldEnd = { holdRaw = false },
+        modifier = Modifier.fillMaxSize(),
+      )
+      val silent = muted || activeAudio.source == ResultAudioSource.Mute
+      PreviewMute(silent, stringResource(if (silent) R.string.result_unmute else R.string.result_mute)) {
+        if (activeAudio.source == ResultAudioSource.Mute) openMusicSheet() else muted = !muted
+      }
+    }
+    if (hasEdits) {
+      Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        ResultModeTabs(
+          alignedLabel = alignedLabel,
+          original = showOriginal,
+          onOriginal = { showOriginal = true },
+          onAligned = { showOriginal = false },
+        )
+        if (onUndoAlignment != null) {
+          HepaiCompactTextButton(
+            text = stringResource(R.string.result_undo_alignment),
+            onClick = {
+              pauseAll()
+              onUndoAlignment()
+            },
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+          )
+        }
+      }
+    }
+    ResultPlaybackOverlay(
       isPlaying = isPlaying,
       enabled = playbackEnabled,
-      elapsedMs = elapsedMs,
+      elapsed = elapsed,
       durationMs = durationMs,
-      muted = muted || activeAudio.source == ResultAudioSource.Mute,
+      original = effectiveOriginal,
+      plan = plan,
+      referenceFrames = referenceFrames,
+      practiceFrames = practiceFrames,
+      referenceDurationMs = referenceDurationMs,
+      practiceDurationMs = practiceDurationMs,
+      bounds = bounds,
+      referenceStartMs = resultReferenceStartMs,
+      resultClipStartMs = resultClipStartMs,
+      audioSettings = activeAudio,
+      audioSourceDurationMs = selectedAudioDurationMs,
+      audioWaveform = selectedWaveform,
+      exportRange = exportRange,
       onTogglePlay = togglePlay,
-      onSeek = { fraction ->
+      looping = looping,
+      onLoop = {
+        if (looping) pauseAll() else {
+          pauseAll()
+          seekToElapsed(exportRange.startMs)
+          looping = true
+          isPlaying = true
+        }
+      },
+      onInspect = { target ->
+        inspected = target
+        scrubbing = target != null
+        syncPlayers(target ?: elapsedMs, false)
+      },
+      onScrub = { time ->
         if (!scrubbing) {
           scrubbing = true
           resumeAfterScrub = isPlaying
           if (isPlaying) pauseAll()
         }
-        seekToElapsed((fraction * durationMs).roundToLong())
+        seekToElapsed(time)
       },
-      onSeekFinished = {
+      onScrubFinished = {
         scrubbing = false
+        syncPlayers(elapsedMs, false)
         if (resumeAfterScrub) {
           resumeAfterScrub = false
           playAll()
         }
       },
-      onToggleMute = {
-        if (activeAudio.source == ResultAudioSource.Mute) {
-          openMusicSheet()
-        } else {
-          muted = !muted
-        }
+      onPause = pauseAll,
+      onMove = { scrubbing = it },
+      onReferenceStartChange = onReferenceStartChange,
+      onResultClipStartChange = onResultClipStartChange,
+      onAudioOffsetChange = { offsetMs ->
+        onAudioSettingsChange(activeAudio.copy(offsetMs = offsetMs), true)
       },
-    )
-    ResultModeTabs(
-      original = showOriginal,
-      onOriginal = { showOriginal = true },
-      onAligned = { showOriginal = false },
+      onExportRangeChange = onExportRangeChange,
     )
     ResultBottomDock(
+      hasEdits = result != null,
       compare = compare,
       onCompare = { compare = !compare },
       onMusic = { openMusicSheet() },
@@ -381,17 +557,32 @@ fun ResultScreen(
 
   if (showMusic) {
     ResultMusicSheet(
-      settings = musicDraft ?: audioSettings,
+      settings = activeAudio,
       isPlaying = isPlaying,
+      referenceDurationMs = referenceDurationMs,
+      practiceDurationMs = practiceDurationMs,
+      referencePlayheadMs = guideTime(elapsedMs, resultReferenceStartMs, referenceDurationMs) ?: 0L,
+      practicePlayheadMs = if (resultClipActive) {
+        val local = elapsedMs - resultClipStartMs
+        if (effectiveOriginal) local else plan.sourceMs(local)
+      } else 0L,
+      resultClipEndMs = resultClipEndMs,
+      playheadMs = elapsedMs,
       onSettingsChange = {
-        musicDraft = it
-        if (isPlaying) muted = it.source == ResultAudioSource.Mute
+        val normalized = normalizeResultAudio(it, referenceDurationMs, practiceDurationMs)
+        musicDraft = normalized
+        if (isPlaying) muted = normalized.source == ResultAudioSource.Mute
       },
       onTogglePlay = toggleMusicPreview,
       onApply = {
-        val applied = musicDraft ?: audioSettings
+        val applied =
+          normalizeResultAudio(
+            musicDraft ?: audioSettings,
+            referenceDurationMs,
+            practiceDurationMs,
+          )
         pauseAll()
-        onAudioSettingsChange(applied)
+        onAudioSettingsChange(applied, applied.offsetMs != audioSettings.offsetMs)
         muted = applied.source == ResultAudioSource.Mute
         showMusic = false
         musicDraft = null
@@ -405,17 +596,19 @@ fun ResultScreen(
     )
   }
 
-  if (showDetails) {
+  if (showDetails && result != null) {
     ResultDetailsSheet(result = result, onDismiss = { showDetails = false })
   }
 
   if (showExport) {
     ExportSpecSheet(
       practice = practice,
-      durationMs = durationMs,
+      commonDurationMs = durationMs,
       quality = exportQuality,
       audioSource = activeAudio.source,
+      exportRange = exportRange,
       onQualityChange = onExportQualityChange,
+      onExportRangeChange = onExportRangeChange,
       onDismiss = {
         pauseAll()
         showExport = false
@@ -429,37 +622,12 @@ fun ResultScreen(
   }
 }
 
-private fun practiceTargetMs(
-  result: ModelAlignmentResult,
-  map: AlignmentPreviewMap?,
-  elapsedMs: Long,
-  original: Boolean,
-): Long {
-  val practiceMs =
-    if (!original && map != null) {
-      map.practiceAt((result.referenceStartMs + elapsedMs).toDouble())
-    } else {
-      (result.practiceStartMs + elapsedMs).toDouble()
-    }
-  val lower = result.practiceStartMs.coerceAtLeast(0L)
-  val upper = result.practiceEndMs.coerceIn(lower, result.practiceDurationMs)
-  return practiceMs.roundToLong().coerceIn(lower, upper)
-}
-
-private fun practiceSpeed(
-  result: ModelAlignmentResult,
-  map: AlignmentPreviewMap?,
-  elapsedMs: Long,
-  original: Boolean,
-): Float {
-  if (original || map == null) return 1f
-  return map
-    .speedAt((result.referenceStartMs + elapsedMs).toDouble())
-    .coerceIn(AlignmentPreviewMap.MIN_PREVIEW_SPEED, AlignmentPreviewMap.MAX_PREVIEW_SPEED)
-}
-
 @Composable
-private fun ResultTopBar(onBack: () -> Unit, onHome: () -> Unit) {
+private fun ResultTopBar(
+  onBack: () -> Unit,
+  onHome: () -> Unit,
+  onDeleteProject: () -> Unit,
+) {
   val colors = MaterialTheme.colorScheme
   Box(
     modifier =
@@ -489,7 +657,22 @@ private fun ResultTopBar(onBack: () -> Unit, onHome: () -> Unit) {
         )
       }
     }
-    Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp)) {
+    Row(
+      modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      LumoIconButton(
+        variant = LumoIconButtonVariant.Ghost,
+        shape = CircleShape,
+        onClick = onDeleteProject,
+      ) {
+        Icon(
+          painterResource(R.drawable.ic_delete),
+          stringResource(R.string.project_delete_action),
+          tint = HepaiColors.Muted,
+          modifier = Modifier.size(20.dp),
+        )
+      }
       LumoIconButton(
         variant = LumoIconButtonVariant.Ghost,
         shape = CircleShape,
@@ -506,86 +689,8 @@ private fun ResultTopBar(onBack: () -> Unit, onHome: () -> Unit) {
 }
 
 @Composable
-private fun ResultPlayerBar(
-  isPlaying: Boolean,
-  enabled: Boolean,
-  elapsedMs: Long,
-  durationMs: Long,
-  muted: Boolean,
-  onTogglePlay: () -> Unit,
-  onSeek: (Float) -> Unit,
-  onSeekFinished: () -> Unit,
-  onToggleMute: () -> Unit,
-) {
-  val playDescription =
-    stringResource(if (isPlaying) R.string.result_pause else R.string.result_play)
-  val seekDescription = stringResource(R.string.result_seek)
-  val muteDescription =
-    stringResource(if (muted) R.string.result_unmute else R.string.result_mute)
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(51.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Box(
-      modifier =
-        Modifier.size(48.dp)
-          .clip(CircleShape)
-          .clickable(enabled = enabled, role = Role.Button, onClick = onTogglePlay)
-          .semantics { contentDescription = playDescription },
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        painter = painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-        contentDescription = null,
-        tint = if (enabled) Color.White else HepaiColors.Faint,
-        modifier = Modifier.size(18.dp),
-      )
-    }
-    Text(
-      text = if (elapsedMs == 0L) "00:00" else formatDuration(elapsedMs.coerceAtLeast(1L)),
-      color = HepaiColors.VideoInk,
-      fontSize = 12.sp,
-      modifier = Modifier.width(38.dp),
-      textAlign = TextAlign.Center,
-    )
-    LumoSlider(
-      value = if (durationMs > 0) elapsedMs.toFloat() / durationMs else 0f,
-      onValueChange = onSeek,
-      onValueChangeFinished = onSeekFinished,
-      enabled = enabled,
-      modifier = Modifier.weight(1f).padding(horizontal = 4.dp).semantics {
-        contentDescription = seekDescription
-      },
-    )
-    Text(
-      text = formatDuration(durationMs),
-      color = HepaiColors.Muted,
-      fontSize = 12.sp,
-      modifier = Modifier.width(38.dp),
-      textAlign = TextAlign.Center,
-    )
-    Box(
-      modifier =
-        Modifier.size(48.dp)
-          .clip(CircleShape)
-          .clickable(role = Role.Button, onClick = onToggleMute)
-          .semantics { contentDescription = muteDescription },
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        painter = painterResource(
-          if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on
-        ),
-        contentDescription = null,
-        tint = Color.White,
-        modifier = Modifier.size(19.dp),
-      )
-    }
-  }
-}
-
-@Composable
 private fun ResultModeTabs(
+  alignedLabel: String,
   original: Boolean,
   onOriginal: () -> Unit,
   onAligned: () -> Unit,
@@ -603,7 +708,7 @@ private fun ResultModeTabs(
           onClick = onOriginal,
         )
         ResultTab(
-          text = stringResource(R.string.result_aligned),
+          text = alignedLabel,
           selected = !original,
           onClick = onAligned,
         )
@@ -635,6 +740,7 @@ private fun ResultTab(text: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun ResultBottomDock(
+  hasEdits: Boolean,
   compare: Boolean,
   onCompare: () -> Unit,
   onMusic: () -> Unit,
@@ -671,7 +777,7 @@ private fun ResultBottomDock(
           onClick = onAdjust,
           modifier = Modifier.weight(1f),
         )
-        ResultTool(
+        if (hasEdits) ResultTool(
           icon = R.drawable.ic_info,
           text = stringResource(R.string.result_details),
           onClick = onDetails,
@@ -723,7 +829,7 @@ private fun ResultTool(
   }
 }
 
-private fun createResultPlayer(context: android.content.Context): ExoPlayer =
+private fun createResultPlayer(context: android.content.Context, audioOnly: Boolean = false): ExoPlayer =
   ExoPlayer.Builder(context).build().apply {
     setAudioAttributes(
       AudioAttributes.Builder()
@@ -732,5 +838,11 @@ private fun createResultPlayer(context: android.content.Context): ExoPlayer =
         .build(),
       false,
     )
+    trackSelectionParameters = trackSelectionParameters.buildUpon()
+      .setTrackTypeDisabled(if (audioOnly) C.TRACK_TYPE_VIDEO else C.TRACK_TYPE_AUDIO, true)
+      .build()
     volume = 0f
   }
+
+private fun createResultAudioPlayer(context: android.content.Context): ExoPlayer =
+  createResultPlayer(context, audioOnly = true)
